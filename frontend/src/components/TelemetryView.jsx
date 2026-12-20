@@ -4,9 +4,10 @@ import DroneHistoryPanel from './DroneHistoryPanel';
 
 export default function TelemetryView({
   drones = [],
+  demoHistory,
   onSelectDrone,
 }) {
-  const [selectedDroneForHistory, setSelectedDroneForHistory] = useState('UAV-01');
+  const [selectedDroneForHistory, setSelectedDroneForHistory] = useState(drones[0]?.id || 'UAV-01');
 
   // Compute fleet averages
   const activeDrones = drones.filter((d) => d.status !== 'OFFLINE');
@@ -176,7 +177,7 @@ export default function TelemetryView({
 
       {/* Embedded Flight Data Recorder Panel */}
       <div style={{ backgroundColor: '#0d1524', border: '1px solid #1e2c44', borderRadius: '6px', overflow: 'hidden' }}>
-        <DroneHistoryPanel initialDroneId={selectedDroneForHistory} />
+        <DroneHistoryPanel key={selectedDroneForHistory} demoHistory={demoHistory} initialDroneId={selectedDroneForHistory} />
       </div>
     </div>
   );
