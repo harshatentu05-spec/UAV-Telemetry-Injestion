@@ -70,10 +70,13 @@ export default function App() {
   // Demo simulation state
   const {
     drones: demoDrones,
+    readDemo,
     isRunning: isDemoRunning,
     togglePause: toggleDemoPause,
     resetSimulation: resetDemoSimulation,
   } = useDemoSimulation(isDemoMode);
+
+  const demoHistory = isDemoMode ? readDemo : null;
 
   // Live telemetry stream (or demo drones if isDemoMode is on)
   const { drones, connectionStatus } = useTelemetryStream(isDemoMode, demoDrones);
@@ -478,7 +481,7 @@ export default function App() {
       {/* 1. Dedicated Aircraft Telemetry & Analysis Workspace */}
       {activeView === 'analysis' && (
         <div style={{ position: 'absolute', top: 0, left: 0, width: '100vw', height: '100vh', zIndex: 600 }}>
-          <AnalysisWorkspace
+          <AnalysisWorkspace key={String(isDemoMode)} demoHistory={demoHistory}
             drone={selectedDrone}
             allDrones={drones}
             onSelectDrone={handleSelectDrone}
@@ -566,7 +569,7 @@ export default function App() {
             </button>
           </div>
           <div style={{ flex: 1, overflow: 'hidden' }}>
-            <TelemetryView drones={drones} onSelectDrone={handleSelectDrone} />
+            <TelemetryView key={String(isDemoMode)} demoHistory={demoHistory} drones={drones} onSelectDrone={handleSelectDrone} />
           </div>
         </div>
       )}
@@ -702,9 +705,8 @@ export default function App() {
             <button
               onClick={() => setShowHistoryModal(false)}
               style={{
-                position: 'absolute',
-                top: '18px',
-                right: '18px',
+                position: 'relative',
+                margin: '14px 20px 0 auto',
                 backgroundColor: 'transparent',
                 border: '1px solid #1e2c44',
                 color: '#ef4444',
@@ -723,7 +725,7 @@ export default function App() {
               <span>CLOSE AUDIT (ESC)</span>
             </button>
 
-            <DroneHistoryPanel initialDroneId={historyModalDroneId} />
+            <DroneHistoryPanel demoHistory={demoHistory} initialDroneId={historyModalDroneId} />
           </div>
         </div>
       )}
