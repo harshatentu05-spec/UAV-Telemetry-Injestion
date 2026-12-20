@@ -1,30 +1,36 @@
 import { useState } from 'react';
 import { apiUrl } from '../api';
-import { Database, Search, AlertCircle, Clock, ShieldCheck } from 'lucide-react';
+import { Database, Search, AlertCircle, Clock } from 'lucide-react';
 
-export default function DroneHistoryPanel({ initialDroneId = 'UAV-01' }) {
+export default function DroneHistoryPanel({ initialDroneId = 'UAV-01', demoHistory }) {
   const [droneId, setDroneId] = useState(initialDroneId);
   const [historyData, setHistoryData] = useState([]);
+  const [source, setSource] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState(null);
 
   const fetchHistory = async () => {
-    if (!droneId.trim()) return;
+    if (loading || !droneId.trim()) return;
+    setHistoryData([]);
+    setSource('');
     setLoading(true);
     setErrorMsg(null);
     try {
-      const response = await fetch(`${apiUrl(`/drones/${encodeURIComponent(droneId.trim())}/history?limit=15`)}`);
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      let records;
+      if (demoHistory) {
+        records = demoHistory(droneId, 15);
+        setSource('Demo session · clears on reset, exit or refresh');
+      } else {
+        const response = await fetch(apiUrl(`/drones/${encodeURIComponent(droneId.trim())}/history?limit=15`));
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || `HTTP ${response.status}`);
+        records = data.records || [];
+        setSource(data.source === 'simulator_memory' ? 'Simulator session · clears on server restart' : 'Database history');
       }
-      const data = await response.json();
-      setHistoryData(data.records || []);
-      if (!data.records || data.records.length === 0) {
-        setErrorMsg(`No historical records found for ${droneId}`);
-      }
+      setHistoryData(records);
+      if (!records.length) setErrorMsg(`No samples found for ${droneId} in this session.`);
     } catch (error) {
-      console.error("Failed to fetch history:", error);
-      setErrorMsg(`Database connection error or no records: ${error.message}`);
+      setErrorMsg(`History unavailable. ${error.message}`);
     } finally {
       setLoading(false);
     }
@@ -52,12 +58,9 @@ export default function DroneHistoryPanel({ initialDroneId = 'UAV-01' }) {
             FLIGHT DATA RECORDER // BLACK BOX AUDIT
           </h2>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: '#64748b' }}>
-          <ShieldCheck size={14} color="#10b981" />
-          <span>CRYPTOGRAPHIC LEDGER</span>
-        </div>
       </div>
-      
+      {source && <p style={{ color: '#94a3b8', fontSize: '12px' }}>{source}</p>}
+
       {/* Search Input Bar */}
       <div style={{ display: 'flex', gap: '10px', marginBottom: '20px' }}>
         <div style={{ position: 'relative', flexGrow: 1 }}>
@@ -65,9 +68,10 @@ export default function DroneHistoryPanel({ initialDroneId = 'UAV-01' }) {
           <input 
             type="text" 
             value={droneId} 
-            onChange={(e) => setDroneId(e.target.value)}
+            disabled={loading}
+            onChange={(e) => { setDroneId(e.target.value); setHistoryData([]); setSource(''); setErrorMsg(null); }}
             onKeyDown={(e) => e.key === 'Enter' && fetchHistory()}
-            placeholder="Search Callsign (e.g. UAV-01, UAV-02)..."
+            placeholder={demoHistory ? 'SIM-UAV-03 or SIM-03' : 'UAV-01'}
             style={{ 
               width: '100%',
               padding: '10px 12px 10px 36px', 
@@ -140,7 +144,7 @@ export default function DroneHistoryPanel({ initialDroneId = 'UAV-01' }) {
               {historyData.map((rawRecord, index) => {
                 const ts = Number(rawRecord.timestamp);
                 const date = !isNaN(ts) ? new Date(ts * 1000) : new Date();
-                const timeString = date.toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                const timeString = date.toLocaleTimeString([], { timeZone: "UTC", hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
                 const flight = parseField(rawRecord.flight_dynamics);
                 const prop = parseField(rawRecord.propulsion_systems);
@@ -200,7 +204,7 @@ export default function DroneHistoryPanel({ initialDroneId = 'UAV-01' }) {
         !loading && !errorMsg && (
           <div style={{ textAlign: 'center', padding: '36px 20px', color: '#64748b', fontSize: '13px' }}>
             <Database size={32} style={{ margin: '0 auto 12px', opacity: 0.5 }} />
-            <p>Enter an aircraft callsign above and select "Query Telemetry" to inspect immutable black box records.</p>
+            <p>Enter an aircraft callsign above and select "Query Telemetry" to view recent samples.</p>
           </div>
         )
       )}
