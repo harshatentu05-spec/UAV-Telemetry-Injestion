@@ -18,6 +18,8 @@ from pydantic import BaseModel, Field
 from queue import Queue, Empty
 from concurrent.futures import Future, TimeoutError as FutureTimeoutError
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, BackgroundTasks, Body
+from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from psycopg2.extras import RealDictCursor
 
@@ -35,6 +37,18 @@ from mission_coordinator import MissionCoordinator
 
 app = FastAPI(title="UAV Telemetry Pipeline")
 mission_coordinator = MissionCoordinator()
+
+dashboard = Path(__file__).resolve().parent / "dashboard"
+if (dashboard / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=dashboard / "assets"), name="assets")
+
+
+@app.get("/", include_in_schema=False)
+def home():
+    if (dashboard / "index.html").is_file():
+        return FileResponse(dashboard / "index.html", headers={"Cache-Control": "no-cache"})
+    return RedirectResponse("/docs")
+
 
 
 class MissionPlanRequest(BaseModel):
@@ -363,6 +377,10 @@ BATTERY_BURN_PER_SEC = 0.125
 CHARGING_RATE_PER_SEC = 2.0
 MIN_BATTERY_RESERVE_PCT = 15.0
 
+telemetry_mode = os.getenv("TELEMETRY_MODE", "simulator").lower()
+if telemetry_mode not in {"simulator", "external", "mixed"}:
+    raise ValueError("Invalid TELEMETRY_MODE")
+external_states = {}
 drone_states = {}
 for i in range(1, 21):
     drone_id = f"UAV-{i:02d}"
@@ -505,7 +523,11 @@ def run_simulation_loop():
                     "speed_mps": round(drone["speed_mps"], 2),
                     "operational_state": drone["state"],
                     "active_order": drone["order_id"],
-                    "destination": drone["destination_name"]
+                    "destination": drone["destination_name"],
+                    "source_type": "simulator",
+                    "target_lat": drone["target_lat"],
+                    "target_lng": drone["target_lng"],
+                    "progress": drone["progress"],
                 },
                 "processed_at_gateway": int(time.time())
             }
@@ -513,7 +535,8 @@ def run_simulation_loop():
             # Broadcast to WebSockets & Queue to RabbitMQ safely
             if loop_ref:
                 asyncio.run_coroutine_threadsafe(swarm_manager.broadcast(packet), loop_ref)
-            publish_to_rabbitmq(packet)
+            if publisher_ready.is_set():
+                publish_to_rabbitmq(packet)
 
 @app.on_event("startup")
 async def startup_event():
@@ -521,21 +544,14 @@ async def startup_event():
 
     loop_ref = asyncio.get_running_loop()
 
-    publisher_thread = threading.Thread(
-        target=rabbitmq_publisher_loop,
-        daemon=True,
-        name="rabbitmq-publisher"
-    )
-    publisher_thread.start()
-
-    ready = await asyncio.to_thread(
-        publisher_ready.wait, 10
-    )
-
-    if not ready:
-        logger.warning(
-            "RabbitMQ is not ready yet; publishing will retry."
+    if os.getenv("ENABLE_BROKER", "true").lower() == "true":
+        publisher_thread = threading.Thread(
+            target=rabbitmq_publisher_loop, daemon=True, name="rabbitmq-publisher"
         )
+        publisher_thread.start()
+
+    if telemetry_mode == "external":
+        return
 
     sim_thread = threading.Thread(
         target=run_simulation_loop,
@@ -586,6 +602,19 @@ async def ingest_telemetry(payload: dict = Body(...)):
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
+    source = normalized["telemetry"]["source_type"]
+    external = source in ("ardupilot", "px4", "hardware")
+    device = normalized["device_id"]
+    if external:
+        if not isinstance(normalized["telemetry"]["operational_state"], str):
+            raise HTTPException(422, "Invalid operational state")
+        if not device.startswith(source.upper() + "-") or not device.split("-", 1)[1].isdigit():
+            raise HTTPException(422, "Expected SOURCE-number device ID")
+        if telemetry_mode == "simulator":
+            raise HTTPException(409, "Enable mixed or external telemetry mode")
+        if device in drone_states:
+            raise HTTPException(409, "Reserved simulator ID")
+
     try:
         await asyncio.to_thread(
             publish_to_rabbitmq,
@@ -598,6 +627,19 @@ async def ingest_telemetry(payload: dict = Body(...)):
             detail="Telemetry could not be confirmed by RabbitMQ.",
         )
 
+    if external:
+        data = normalized["telemetry"]
+        pos = normalized["location"]
+        if device not in external_states and len(external_states) >= 512:
+            del external_states[min(external_states, key=lambda k: external_states[k][0])]
+        external_states[device] = (time.monotonic(), {
+            "state": data["operational_state"], "battery_pct": data["battery_pct"],
+            "lat": pos["lat"], "lng": pos["lng"], "destination": data["destination"],
+            "order_id": data["active_order"], "source_type": source,
+            "altitude_m": pos["altitude_m"], "speed_mps": data["speed_mps"],
+        })
+        await swarm_manager.broadcast(normalized)
+
     return {
         "status": "accepted",
         "device_id": normalized["device_id"],
@@ -607,12 +649,23 @@ async def ingest_telemetry(payload: dict = Body(...)):
 
 @app.get("/health")
 def health_check():
-    return {"api_status": "healthy", "hub": TAMBARAM_HUB["name"]}
+    return {
+        "api_status": "healthy", "hub": TAMBARAM_HUB["name"],
+        "telemetry_mode": telemetry_mode, "broker_ready": publisher_ready.is_set(),
+        "database_configured": bool(os.getenv("DATABASE_URL")),
+    }
 
 
 @app.get("/drones")
-def get_live_drones():
-    return {
+async def get_live_drones():
+    now = time.monotonic()
+    for key, (seen, _) in list(external_states.items()):
+        if now - seen > 15:
+            del external_states[key]
+    live = {key: item for key, (_, item) in external_states.items()}
+    if telemetry_mode == "external":
+        return live
+    live.update({
         drone_id: {
             "state": drone["state"],
             "battery_pct": round(drone["battery"], 2),
@@ -620,9 +673,16 @@ def get_live_drones():
             "lng": round(drone["lng"], 6),
             "destination": drone["destination_name"],
             "order_id": drone["order_id"],
+            "speed_mps": drone["speed_mps"],
+            "altitude_m": drone["altitude"],
+            "target_lat": drone["target_lat"],
+            "target_lng": drone["target_lng"],
+            "progress": drone["progress"],
+            "source_type": "simulator",
         }
         for drone_id, drone in drone_states.items()
-    }
+    })
+    return live
 
 
 @app.get("/drones/{drone_id}/history")
