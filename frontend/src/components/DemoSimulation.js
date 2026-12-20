@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 
 export const TAMBARAM_HUB = {
   lat: 12.9249,
@@ -203,8 +203,30 @@ function segmentCrossesRestrictedZone(fromLat, fromLng, toLat, toLng) {
 }
 
 export function useDemoSimulation(active = false) {
+  const samples = useRef(new Map());
+  const readDemo = useCallback((id, limit) => {
+    const key = id.trim().toUpperCase().replace(/^SIM-UAV-/, 'SIM-');
+    return (samples.current.get(key) || []).slice(0, limit);
+  }, []);
   const [isRunning, setIsRunning] = useState(true);
   const [drones, setDrones] = useState(STATIC_SIM_DRONES);
+
+  useEffect(() => {
+    if (!active || drones === STATIC_SIM_DRONES) samples.current.clear();
+    if (!active) return;
+    const now = Date.now();
+    for (const d of drones) {
+      const rows = samples.current.get(d.id) || [];
+      rows.unshift({
+        timestamp: now / 1000,
+        flight_dynamics: { lat: d.lat, lng: d.lng, altitude_m: d.altitude, speed_mps: d.airspeed, heading: d.heading },
+        propulsion_systems: { battery_pct: d.battery, operational_state: d.operationalState ?? d.status },
+        tactical_sensors: { destination: d.destination, active_order: d.activeOrder, source_type: 'demo' },
+      });
+      if (rows.length > 120) rows.pop();
+      samples.current.set(d.id, rows);
+    }
+  }, [active, drones]);
 
   useEffect(() => {
     if (!active || !isRunning) return;
@@ -314,6 +336,7 @@ export function useDemoSimulation(active = false) {
 
   return {
     drones,
+    readDemo,
     isRunning,
     togglePause: () => setIsRunning((p) => !p),
     resetSimulation: () => setDrones(STATIC_SIM_DRONES),
