@@ -64,3 +64,18 @@ def test_flush(monkeypatch):
     callback()
     flush.assert_called_once_with(channel)
     assert connection.call_later.call_count == 2
+
+
+def test_recent_history(client, monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setattr(main, "recent_samples", {"UAV-01": main.deque(maxlen=120)})
+    packet = main.normalize_telemetry(dict(sample(), device_id="UAV-01", source_type="simulator"))
+    for i in range(125):
+        packet["timestamp"] = i
+        main.remember_simulation(packet)
+    result = client.get("/drones/UAV-01/history?limit=2").json()
+    assert result["source"] == "simulator_memory"
+    assert [r["timestamp"] for r in result["records"]] == [124, 123]
+    assert client.get("/drones/UAV-01/history?limit=200").json()["count"] == 120
+    assert client.get("/drones/UAV-01/history?limit=-1").status_code == 422
+    assert client.get("/drones/SIM-03/history").status_code == 404
