@@ -1,3 +1,4 @@
+import { exportReport } from '../incidents';
 import { useMemo, useState } from 'react';
 import { Activity, BatteryWarning, Radio, ShieldAlert, Clock, ArrowRight, Check } from 'lucide-react';
 
@@ -22,6 +23,7 @@ export default function FleetOverviewOverlay({
   selectedDroneId = null,
   onSelectDrone = () => {},
   alerts = [],
+  incidents, showLog, onInspect,
   onAcknowledgeAlert = () => {},
 }) {
   const [fleetFilter, setFleetFilter] = useState('ALL');
@@ -41,7 +43,9 @@ export default function FleetOverviewOverlay({
     return drones;
   }, [drones, fleetFilter]);
 
-  const visibleAlerts = alerts.slice(0, 5);
+  const visibleAlerts = showLog ? incidents.active : alerts.slice(0, 5);
+  const time = ms => new Date(ms).toISOString().slice(11, 19);
+  const actionStyle = { background: '#10283c', border: '1px solid #275572', color: '#83dbff', borderRadius: 5, padding: '6px 9px', fontSize: 11, cursor: 'pointer' };
 
   return (
     <aside style={{
@@ -66,7 +70,7 @@ export default function FleetOverviewOverlay({
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#8fa4bd', fontSize: 10 }}>
               <span style={{ width: 7, height: 7, borderRadius: 99, background: '#34d399', boxShadow: '0 0 10px #34d399' }} />
-              CURRENT DATA
+              {incidents.source === 'demo' ? 'DEMO' : 'SERVER'}
             </div>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr))', gap: 8 }}>
@@ -122,10 +126,14 @@ export default function FleetOverviewOverlay({
           })}
         </section>
 
-        <section style={cardStyle}>
+        <section style={{...cardStyle, order: showLog ? -1 : 0}}>
+          {showLog && <div style={{ marginBottom: 14 }}>
+            <button style={actionStyle} onClick={() => exportReport(incidents)}>Export incident report</button>
+            <p style={{fontSize: 11, color: '#94a3b8', lineHeight: 1.5}}>This tab · {incidents.source} · UTC. Switching sources or refreshing clears the log.</p>
+          </div>}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
             <h3 style={{ margin: 0, color: '#e7f0fb', fontSize: 13 }}>Alerts & events</h3>
-            <span style={{ color: alerts.length ? '#fbbf24' : '#6ee7b7', fontSize: 10, fontWeight: 800 }}>{alerts.length} OPEN</span>
+            <span style={{ color: alerts.length ? '#fbbf24' : '#6ee7b7', fontSize: 10, fontWeight: 800 }}>{alerts.length} NEW</span>
           </div>
           {visibleAlerts.length === 0 ? (
             <div style={{ color: '#8fa4bd', fontSize: 12, padding: '8px 0' }}>No unacknowledged alerts.</div>
@@ -135,11 +143,18 @@ export default function FleetOverviewOverlay({
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ color: '#dce8f5', fontSize: 11, lineHeight: 1.4, fontWeight: 700 }}>{alert.title}</div>
                 <div style={{ color: '#8fa4bd', fontSize: 10, lineHeight: 1.5, marginTop: 3 }}>{alert.desc}</div>
-                <div style={{ color: '#647c97', fontSize: 9, marginTop: 4 }}><Clock size={10} style={{ verticalAlign: 'middle', marginRight: 4 }} />{alert.time || 'Time unavailable'}</div>
+                <div style={{ color: '#647c97', fontSize: 9, marginTop: 4 }}><Clock size={10} style={{ verticalAlign: 'middle', marginRight: 4 }} />{time(alert.openedAt)} UTC{alert.acknowledgedAt ? ' · Acknowledged' : ''}</div>
               </div>
-              <button aria-label={`Acknowledge ${alert.title}`} title="Acknowledge alert" onClick={() => onAcknowledgeAlert(alert.id)} style={{ flex: '0 0 auto', border: '1px solid #2c435d', background: '#13243a', color: '#9db2c9', borderRadius: 5, padding: 5, cursor: 'pointer' }}><Check size={12} /></button>
+              <button style={actionStyle} onClick={() => onInspect(alert.droneId)}>History</button>
+              {!alert.acknowledgedAt && <button aria-label={`Acknowledge ${alert.title}`} title="Acknowledge alert" onClick={() => onAcknowledgeAlert(alert.id)} style={{ flex: '0 0 auto', border: '1px solid #2c435d', background: '#13243a', color: '#9db2c9', borderRadius: 5, padding: 5, cursor: 'pointer' }}><Check size={12} /></button>}
             </div>
           ))}
+          {showLog && incidents.past.length > 0 && <div style={{ marginTop: 16 }}>
+            <strong style={{color:'#cbd5e1', fontSize:12}}>Ended conditions ({incidents.past.length})</strong>
+            {incidents.past.map((event,i) => <div key={i} style={{borderTop:'1px solid #23364e', color:'#94a3b8', fontSize:11, padding:'8px 0'}}>
+              {event.label} · {event.title}<br/>{time(event.openedAt)} – {time(event.endedAt)} UTC
+            </div>)}
+          </div>}
         </section>
       </div>
     </aside>
