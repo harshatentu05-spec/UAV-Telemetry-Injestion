@@ -25,7 +25,7 @@ export default function DroneHistoryPanel({ initialDroneId = 'UAV-01', demoHisto
         const data = await response.json();
         if (!response.ok) throw new Error(data.detail || `HTTP ${response.status}`);
         records = data.records || [];
-        setSource(data.source === 'simulator_memory' ? 'Simulator session · clears on server restart' : 'Database history');
+        setSource(data.source === 'simulator_memory' ? 'Simulator session · clears on server restart' : data.source === 'postgres_simulator' ? 'PostgreSQL · 30-second simulator samples' : 'Database history');
       }
       setHistoryData(records);
       if (!records.length) setErrorMsg(`No samples found for ${droneId} in this session.`);
