@@ -19,7 +19,7 @@ import TelemetryView from './components/TelemetryView';
 import WeatherView from './components/WeatherView';
 
 import { useTelemetryStream } from './hooks/useTelemetryStream';
-import { API_BASE_URL, telemetrySocketUrl } from './api';
+import { telemetrySocketUrl } from './api';
 import { useDemoSimulation } from './components/DemoSimulation';
 
 export default function App() {
