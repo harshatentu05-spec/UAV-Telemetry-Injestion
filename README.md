@@ -1,6 +1,32 @@
-# SKYGRID · Tambaram UAV telemetry
+# SKYGRID · Fleet monitoring and incident review
 
-The root Dockerfile builds the Vite dashboard and serves it with FastAPI. The simulator shows 20 virtual aircraft. Monitoring and mission evaluation do not dispatch or control aircraft.
+[Open the Tambaram simulation](https://uav-telemetry-injestion.onrender.com/)
+
+An operator following 20 moving aircraft can miss a low battery or mistake a frozen marker for a current location. SKYGRID flags stale telemetry, groups repeated warnings into incidents and lets the operator inspect the readings that led up to the alert. This project uses simulated aircraft for demonstration. It sends no flight commands.
+
+## A 60-second walkthrough
+
+1. Inspect the server fleet. Select UAV-03, open the flight recorder and query its recent readings.
+2. Choose Run Demo to switch to six browser-simulated aircraft. Open Alerts / Logs. Critical incidents appear ahead of advisories.
+3. Choose History beside an alert. Query the aircraft and compare speed, battery and position. A heartbeat timeout means the last observation is stale, not that the aircraft has landed.
+4. Acknowledge the incident. It remains visible in the log. A recurrence or escalation needs fresh acknowledgement. Export the JSON report before refreshing or switching sources. The log retains active conditions and the last 100 ended conditions in the current tab.
+
+## Where the data goes
+
+| Configuration | Storage | Behavior |
+|---|---|---|
+| Browser demo | Tab memory | Up to 120 samples per aircraft. Reset, exit or refresh clears them. |
+| Standalone gateway | Server memory | Latest 120 samples per simulated aircraft. Restart clears them. |
+| Local Compose | RabbitMQ → worker → PostgreSQL | Full simulator records go to drone_telemetry_records in the postgres_data volume. |
+| Optional hosted archive | External PostgreSQL with SSL | With ENABLE_BROKER=false and DATABASE_URL configured, a background thread samples the server fleet every 30 seconds. |
+
+The optional archive creates public.skygrid_sim_samples_v1 and uses 120 rolling slots per aircraft, up to 2,400 rows for 20 IDs. It stores roughly one hour of continuous simulation, not a forensic archive. Supply a dedicated database user with permission to create this table and read and write its rows. Use a hosted connection string in Render's secret environment settings. Never commit credentials. Leave DATABASE_URL unset on Render when your database only exists on your laptop. If the archive is unavailable the simulator continues and history uses memory. Check /health for simulator_archive and last_archive_write. Browser demo samples stay on the client.
+
+## Reproduce the WebSocket check
+
+Run a single local gateway from backend with ENABLE_BROKER=false and uvicorn main:app --port 8856. From the repository root run python telemetry/check_stream.py with Python 3.11+ and websockets installed. Run node --test tests/incidents.test.js from frontend for incident lifecycle checks.
+
+In a 15-second local run, five simultaneous test clients each received 300 distinct simulator samples from all 20 aircraft. The same 300 samples were delivered to each client, for 1,500 deliveries. The test exercises broadcast fan-out. It does not measure maximum throughput, network latency, physical aircraft performance or database write capacity.
 
 ## Render web service
 
