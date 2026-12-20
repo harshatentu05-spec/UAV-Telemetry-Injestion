@@ -10,6 +10,7 @@ import math
 import asyncio
 import psycopg2
 import simulation_archive
+from sim_preflight import screen
 import sys
 from simulation_safety import (
     should_return_to_hub,
@@ -384,32 +385,6 @@ if telemetry_mode not in {"simulator", "external", "mixed"}:
     raise ValueError("Invalid TELEMETRY_MODE")
 external_states = {}
 drone_states = {}
-for i in range(1, 21):
-    drone_id = f"UAV-{i:02d}"
-    if i <= 10:
-        order = DELIVERY_LOCATIONS[i - 1]
-        drone_states[drone_id] = {
-            "device_id": drone_id, "lat": TAMBARAM_HUB["lat"], "lng": TAMBARAM_HUB["lng"],
-            "start_lat": TAMBARAM_HUB["lat"], "start_lng": TAMBARAM_HUB["lng"],
-            "target_lat": order["lat"], "target_lng": order["lng"],
-            "destination_name": order["name"], "order_id": order["id"],
-            "battery": float(random.randint(60, 95)), "state": "EN_ROUTE",
-            "progress": 0.0, "speed_mps": SPEED_MPS, "altitude": 60.0,
-            "outbound_waypoints": [],
-            "return_waypoints": [],
-            "waypoint_index": 0,
-            "route_validated": False,
-        }
-    else:
-        drone_states[drone_id] = {
-            "device_id": drone_id, "lat": TAMBARAM_HUB["lat"], "lng": TAMBARAM_HUB["lng"],
-            "start_lat": TAMBARAM_HUB["lat"], "start_lng": TAMBARAM_HUB["lng"],
-            "target_lat": TAMBARAM_HUB["lat"], "target_lng": TAMBARAM_HUB["lng"],
-            "destination_name": "Tambaram Hub (Idle)", "order_id": None,
-            "battery": 100.0, "state": "RESTING", "progress": 1.0,
-            "speed_mps": 0.0, "altitude": 0.0
-        }
-
 def calculate_return_battery_required(drone):
     distance_m = calculate_distance_meters(
         drone["lat"],
@@ -433,6 +408,41 @@ def calculate_distance_meters(lat1, lon1, lat2, lon2):
     delta_lambda = math.radians(lon2 - lon1)
     a = math.sin(delta_phi / 2.0)**2 + math.cos(phi1) * math.cos(phi2) * math.sin(delta_lambda / 2.0)**2
     return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+for i in range(1, 21):
+    drone_id = f"UAV-{i:02d}"
+    if i <= 10:
+        order = DELIVERY_LOCATIONS[i - 1]
+        origin = (TAMBARAM_HUB["lat"], TAMBARAM_HUB["lng"])
+        destination = (order["lat"], order["lng"])
+        charge = float(random.randint(60, 95))
+        gate = screen(origin, destination, calculate_distance_meters(*origin, *destination),
+                      charge, SPEED_MPS, BATTERY_BURN_PER_SEC, MIN_BATTERY_RESERVE_PCT)
+        held = bool(gate["reasons"])
+        drone_states[drone_id] = {
+            "device_id": drone_id, "lat": TAMBARAM_HUB["lat"], "lng": TAMBARAM_HUB["lng"],
+            "start_lat": TAMBARAM_HUB["lat"], "start_lng": TAMBARAM_HUB["lng"],
+            "target_lat": order["lat"], "target_lng": order["lng"],
+            "destination_name": order["name"], "order_id": order["id"],
+            "battery": charge, "state": "HOLD" if held else "EN_ROUTE", "preflight": gate,
+            "progress": 0.0, "speed_mps": SPEED_MPS, "altitude": 60.0,
+            "outbound_waypoints": [],
+            "return_waypoints": [],
+            "waypoint_index": 0,
+            "route_validated": not held,
+        }
+        if held:
+            drone_states[drone_id].update(speed_mps=0.0, altitude=0.0, target_lat=None,
+                target_lng=None, destination_name=order["name"] + " / " + ", ".join(gate["reasons"]))
+    else:
+        drone_states[drone_id] = {
+            "device_id": drone_id, "lat": TAMBARAM_HUB["lat"], "lng": TAMBARAM_HUB["lng"],
+            "start_lat": TAMBARAM_HUB["lat"], "start_lng": TAMBARAM_HUB["lng"],
+            "target_lat": TAMBARAM_HUB["lat"], "target_lng": TAMBARAM_HUB["lng"],
+            "destination_name": "Tambaram Hub (Idle)", "order_id": None,
+            "battery": 100.0, "state": "RESTING", "progress": 1.0,
+            "speed_mps": 0.0, "altitude": 0.0
+        }
 
 # Only the fixed simulator fleet can allocate history buffers.
 recent_samples = {key: deque(maxlen=120) for key in drone_states}
@@ -543,6 +553,7 @@ def run_simulation_loop():
                     "battery_pct": round(drone["battery"], 2),
                     "speed_mps": round(drone["speed_mps"], 2),
                     "operational_state": drone["state"],
+                    "preflight": drone.get("preflight"),
                     "active_order": drone["order_id"],
                     "destination": drone["destination_name"],
                     "source_type": "simulator",
@@ -701,6 +712,7 @@ async def get_live_drones():
     live.update({
         drone_id: {
             "state": drone["state"],
+            "preflight": drone.get("preflight"),
             "battery_pct": round(drone["battery"], 2),
             "lat": round(drone["lat"], 6),
             "lng": round(drone["lng"], 6),
