@@ -144,7 +144,7 @@ export function useTelemetryStream(isDemoMode = false, demoDrones = []) {
             speed = toNumberOrNull(packet.telemetry.speed_mps);
             state = packet.telemetry.operational_state || normalizeStatus(null, battery);
             order = packet.telemetry.active_order || null;
-            destination = packet.telemetry.destination || 'Tambaram Hub';
+            destination = packet.telemetry.destination || null;
             proximity = false;
           } else {
             const gps = packet.tactical_sensors?.gps || {};

@@ -103,6 +103,7 @@ def process_message(ch, method, properties, body):
             "operational_state": tel.get("operational_state")
         }
         tactical_sensors = {
+            "source_type": tel.get("source_type"),
             "active_order": tel.get("active_order"),
             "destination": tel.get("destination")
         }
@@ -127,16 +128,27 @@ def process_message(ch, method, properties, body):
         logger.error(f"Failed to parse or buffer message: {e}")
         ch.basic_reject(delivery_tag=method.delivery_tag, requeue=False)
 
+def schedule_flush(connection, channel):
+    # Run on the consumer thread so ACKs stay on their original channel.
+    def flush():
+        flush_buffer_to_db(channel)
+        connection.call_later(2, flush)
+    connection.call_later(2, flush)
+
+
 if __name__ == "__main__":
     logger.info("Starting High-Performance telemetry worker...")
     time.sleep(5)
 
     while True:
         try:
+            # Delivery tags are channel-specific. RabbitMQ requeues unacked rows.
+            message_buffer.clear()
             connection, channel = setup_rabbitmq()
             channel.basic_qos(prefetch_count=BATCH_SIZE)
             channel.basic_consume(queue='uav_telemetry', on_message_callback=process_message)
             logger.info("Worker actively consuming from uav_telemetry queue.")
+            schedule_flush(connection, channel)
             channel.start_consuming()
         except pika.exceptions.AMQPConnectionError:
             logger.error("RabbitMQ connection lost. Retrying in 5 seconds...")

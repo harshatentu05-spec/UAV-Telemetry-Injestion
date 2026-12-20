@@ -12,18 +12,19 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./telemetry/init.sql:/docker-entrypoint-initdb.d/telemetry.sql:ro
     restart: always
 
   telemetry-api:
-    build: ./backend
+    build: .
     container_name: telemetry-api
     dns:
       - 8.8.8.8
     ports:
       - "8000:8000"
-    volumes:
-      - ./backend:/app
     environment:
+      - TELEMETRY_MODE=${TELEMETRY_MODE:-simulator}
+      - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your environment}@drone-postgres:5432/postgres
       - RABBITMQ_HOST=rabbitmq
       - PYTHONUNBUFFERED=1
     depends_on:
