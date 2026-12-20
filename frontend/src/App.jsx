@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { incidentReducer } from './incidents';
+import { useReducer, useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Clock,
   X,
@@ -31,7 +32,7 @@ export default function App() {
   const [historyModalDroneId, setHistoryModalDroneId] = useState('UAV-01');
   const [showGeofences, setShowGeofences] = useState(true);
   const [activeRoute, setActiveRoute] = useState(null);
-  const [acknowledgedAlerts, setAcknowledgedAlerts] = useState({});
+  const [incidents, dispatch] = useReducer(incidentReducer, { active: [], past: [] });
 
   // Real dual clock (UTC & IST)
   const [currentTime, setCurrentTime] = useState({
@@ -85,62 +86,10 @@ export default function App() {
     return selectedDroneId ? (drones.find((d) => d.id === selectedDroneId) || null) : null;
   }, [drones, selectedDroneId]);
 
-  // Derived Alerts stream
-  const alertsList = useMemo(() => {
-    const alerts = [];
-    drones.forEach((d) => {
-      if (d.status === 'CRITICAL') {
-        alerts.push({
-          id: `crit-${d.id}`,
-          type: 'diagnostic',
-          severity: 'critical',
-          droneId: d.id,
-          title: `Critical Battery Depletion [${d.battery == null ? 'N/A' : `${d.battery}%`}]`,
-          desc: `${d.callsign || d.id} battery is critically depleted. Verify the aircraft state; automatic return is not confirmed by telemetry.`,
-          time: new Date(d.lastSeen).toLocaleTimeString([], { hour12: false }),
-        });
-      } else if (d.status === 'WARNING') {
-        alerts.push({
-          id: `warn-${d.id}`,
-          type: 'diagnostic',
-          severity: 'warning',
-          droneId: d.id,
-          title: `Low Battery Advisory [${d.battery == null ? 'N/A' : `${d.battery}%`}]`,
-          desc: `${d.callsign || d.id} is below the configured battery advisory threshold.`,
-          time: new Date(d.lastSeen).toLocaleTimeString([], { hour12: false }),
-        });
-      }
-
-      if (d.proximityThreat) {
-        alerts.push({
-          id: `prox-${d.id}`,
-          type: 'airspace',
-          severity: 'critical',
-          droneId: d.id,
-          title: `Proximity Boundary Hazard`,
-          desc: `${d.callsign || d.id} radar detected obstacle or airspace perimeter warning.`,
-          time: new Date(d.lastSeen).toLocaleTimeString([], { hour12: false }),
-        });
-      }
-
-      if (d.status === 'OFFLINE') {
-        alerts.push({
-          id: `off-${d.id}`,
-          type: 'system',
-          severity: 'warning',
-          droneId: d.id,
-          title: `Telemetry Heartbeat Timeout`,
-          desc: `Link lost for ${d.callsign || d.id}. Last known sector: ${d.lat?.toFixed(3)}, ${d.lng?.toFixed(3)}.`,
-          time: new Date(d.lastSeen).toLocaleTimeString([], { hour12: false }),
-        });
-      }
-    });
-    return alerts;
-  }, [drones]);
-
-  const activeAlerts = useMemo(() => {
-    return alertsList.filter((a) => !acknowledgedAlerts[a.id]);
-  }, [alertsList, acknowledgedAlerts]);
+  useEffect(() => {
+    dispatch({ type: 'sample', drones, now: Date.now(), source: isDemoMode ? 'demo' : 'server' });
+  }, [drones, isDemoMode]);
+  const activeAlerts = incidents.active.filter(item => !item.acknowledgedAt);
 
   const handleSelectDrone = useCallback((d) => {
     if (!d?.id) return;
@@ -472,7 +421,10 @@ export default function App() {
           onOpenTelemetryWorkspace={handleOpenTelemetryWorkspace}
           onOpenDetailDrawer={handleOpenDetailDrawer}
           alerts={activeAlerts}
-          onAcknowledgeAlert={(id) => setAcknowledgedAlerts((prev) => ({ ...prev, [id]: true }))}
+          incidents={incidents}
+          showLog={activeView === 'alerts'}
+          onInspect={handleOpenHistoryModal}
+          onAcknowledgeAlert={(id) => dispatch({ type: 'ack', id, now: Date.now() })}
         />
       )}
 
