@@ -1,4 +1,5 @@
 import json
+from collections import deque
 import logging
 import time
 import pika
@@ -432,6 +433,23 @@ def calculate_distance_meters(lat1, lon1, lat2, lon2):
     a = math.sin(delta_phi / 2.0)**2 + math.cos(phi1) * math.cos(phi2) * math.sin(delta_lambda / 2.0)**2
     return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
+# Only the fixed simulator fleet can allocate history buffers.
+recent_samples = {key: deque(maxlen=120) for key in drone_states}
+history_lock = threading.Lock()
+
+
+def remember_simulation(packet):
+    tel = packet["telemetry"]
+    record = {
+        "timestamp": packet["timestamp"],
+        "flight_dynamics": {**packet["location"], "speed_mps": tel["speed_mps"]},
+        "propulsion_systems": {k: tel[k] for k in ("battery_pct", "operational_state")},
+        "tactical_sensors": {k: tel[k] for k in ("destination", "active_order", "source_type")},
+    }
+    with history_lock:
+        recent_samples[packet["device_id"]].appendleft(record)
+
+
 def run_simulation_loop():
     """Background simulator thread pushing continuous telemetry."""
     global loop_ref
@@ -532,6 +550,7 @@ def run_simulation_loop():
                 "processed_at_gateway": int(time.time())
             }
 
+            remember_simulation(packet)
             # Broadcast to WebSockets & Queue to RabbitMQ safely
             if loop_ref:
                 asyncio.run_coroutine_threadsafe(swarm_manager.broadcast(packet), loop_ref)
@@ -688,8 +707,16 @@ async def get_live_drones():
 @app.get("/drones/{drone_id}/history")
 async def get_drone_history(drone_id: str, limit: int = 10):
     database_url = os.getenv("DATABASE_URL")
-    if not database_url:
-        raise HTTPException(status_code=503, detail="Database is not configured")
+    if limit < 1 or limit > 1000:
+        raise HTTPException(status_code=422, detail="Limit must be between 1 and 1000")
+    if not database_url or os.getenv("ENABLE_BROKER", "true").lower() != "true":
+        if drone_id in recent_samples and telemetry_mode != "external":
+            with history_lock:
+                records = list(recent_samples[drone_id])[:limit]
+            return {"drone_id": drone_id, "count": len(records),
+                    "source": "simulator_memory", "records": records}
+        if not database_url:
+            raise HTTPException(status_code=404, detail="No session history for this aircraft")
 
     try:
         conn = psycopg2.connect(database_url)
