@@ -5,10 +5,11 @@ import { ArrowLeft, Download } from 'lucide-react';
 export default function AnalysisWorkspace({
   drone,
   allDrones = [],
+  demoHistory,
   onSelectDrone = () => {},
   onReturnToMap = () => {},
 }) {
-  const [selectedDroneId, setSelectedDroneId] = useState(drone?.id || 'UAV-01');
+  const [selectedDroneId, setSelectedDroneId] = useState(drone?.id || allDrones[0]?.id || 'UAV-01');
   const [historyRecords, setHistoryRecords] = useState([]);
   const [loading, setLoading] = useState(false);
   const [activeMetric, setActiveMetric] = useState('battery'); // 'battery' | 'altitude' | 'speed' | 'all'
@@ -33,6 +34,11 @@ export default function AnalysisWorkspace({
   useEffect(() => {
     let ignore = false;
     async function fetchHistory() {
+      setHistoryRecords([]);
+      if (demoHistory) {
+        setHistoryRecords(demoHistory(selectedDroneId, 30));
+        return;
+      }
       setLoading(true);
       try {
         const res = await fetch(`${apiUrl(`/drones/${encodeURIComponent(selectedDroneId)}/history?limit=30`)}`);
@@ -50,7 +56,7 @@ export default function AnalysisWorkspace({
 
     fetchHistory();
     return () => { ignore = true; };
-  }, [selectedDroneId]);
+  }, [selectedDroneId, demoHistory]);
 
   // Parse records into standardized series
   const dataSeries = useMemo(() => {
