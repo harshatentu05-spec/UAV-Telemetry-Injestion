@@ -9,6 +9,7 @@ import random
 import math
 import asyncio
 import psycopg2
+import simulation_archive
 import sys
 from simulation_safety import (
     should_return_to_hub,
@@ -436,6 +437,8 @@ def calculate_distance_meters(lat1, lon1, lat2, lon2):
 # Only the fixed simulator fleet can allocate history buffers.
 recent_samples = {key: deque(maxlen=120) for key in drone_states}
 history_lock = threading.Lock()
+archive = simulation_archive.Archive()
+archive_stop = threading.Event()
 
 
 def remember_simulation(packet):
@@ -578,8 +581,17 @@ async def startup_event():
         name="uav-simulation"
     )
     sim_thread.start()
+    url = os.getenv("DATABASE_URL")
+    if url and os.getenv("ENABLE_BROKER", "true").lower() == "false":
+        threading.Thread(target=archive.run, daemon=True, name="simulator-archive",
+                         args=(url, recent_samples, history_lock, archive_stop)).start()
 
     logger.info("UAV simulation background thread started.")
+
+@app.on_event("shutdown")
+def stop_archive():
+    archive_stop.set()
+
 
 @app.websocket("/ws/telemetry")
 async def websocket_endpoint(websocket: WebSocket):
@@ -672,6 +684,8 @@ def health_check():
         "api_status": "healthy", "hub": TAMBARAM_HUB["name"],
         "telemetry_mode": telemetry_mode, "broker_ready": publisher_ready.is_set(),
         "database_configured": bool(os.getenv("DATABASE_URL")),
+        "simulator_archive": archive.state,
+        "last_archive_write": archive.last_write,
     }
 
 
@@ -711,11 +725,19 @@ async def get_drone_history(drone_id: str, limit: int = 10):
         raise HTTPException(status_code=422, detail="Limit must be between 1 and 1000")
     if not database_url or os.getenv("ENABLE_BROKER", "true").lower() != "true":
         if drone_id in recent_samples and telemetry_mode != "external":
+            if database_url and archive.state == "ready":
+                try:
+                    saved = await asyncio.to_thread(simulation_archive.read, database_url, drone_id, limit)
+                    if saved:
+                        return {"drone_id": drone_id, "count": len(saved),
+                                "source": "postgres_simulator", "records": saved}
+                except psycopg2.Error:
+                    logger.warning("Archive query failed. Serving recent simulator readings.")
             with history_lock:
                 records = list(recent_samples[drone_id])[:limit]
             return {"drone_id": drone_id, "count": len(records),
                     "source": "simulator_memory", "records": records}
-        if not database_url:
+        if not database_url or os.getenv("ENABLE_BROKER", "true").lower() == "false":
             raise HTTPException(status_code=404, detail="No session history for this aircraft")
 
     try:
