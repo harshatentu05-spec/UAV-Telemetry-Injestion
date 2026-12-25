@@ -87,11 +87,11 @@ def watch(cfg, folder):
     """Independent broker observer. A ready-count change cannot locate commit."""
     name = cfg.queue_prefix + "_" + folder.name
     with queue(cfg, name) as ch:
-        (folder/"armed").touch()
+        (folder / "armed").touch()
         while True:
             ready = ch.queue_declare(name, passive=True).method.message_count
             if ready < cfg.events:
                 (folder / "tmp").write_text(str(ready))
-                (folder / "tmp").replace(folder/"observed")
+                (folder / "tmp").replace(folder / "observed")
                 return
             time.sleep(0.005)

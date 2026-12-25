@@ -19,3 +19,6 @@ commitgap = "commitgap.cli:main"
 commitgap = ["dashboard/*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[project.entry-points.pytest11]
+commitgap = "commitgap.pytest_plugin"

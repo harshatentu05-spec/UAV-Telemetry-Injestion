@@ -146,14 +146,17 @@ def run(cfg, *, directory=Path("."), cancel=None, progress=None, run_id=None):
                         ]
                     )
                     stack.callback(stop_child, monitor)
-                    while not (folder/"armed").exists():
+                    while not (folder / "armed").exists():
                         if cancel.is_set():
-                            raise Stop("CANCELLED","Stopped by operator.")
-                        if time.monotonic()>=limit:
-                            raise Stop("TIMEOUT","Observer startup exceeded deadline.")
+                            raise Stop("CANCELLED", "Stopped by operator.")
+                        if time.monotonic() >= limit:
+                            raise Stop("TIMEOUT", "Observer startup exceeded deadline.")
                         if monitor.poll() is not None:
-                            raise Stop("INFRASTRUCTURE ERROR","Broker observer startup failed.")
-                        time.sleep(.01)
+                            raise Stop(
+                                "INFRASTRUCTURE ERROR",
+                                "Broker observer startup failed.",
+                            )
+                        time.sleep(0.01)
                 proc = spawn(args, env)
                 stack.callback(stop_child, proc)
                 try:
@@ -162,12 +165,16 @@ def run(cfg, *, directory=Path("."), cancel=None, progress=None, run_id=None):
                             raise Stop("CANCELLED", "Stopped by operator.")
                         if time.monotonic() >= limit:
                             raise Stop("TIMEOUT", f"Deadline exceeded during {action}.")
-                        if monitor and ((folder/"observed").exists() or monitor.poll() is not None):
+                        if monitor and (
+                            (folder / "observed").exists() or monitor.poll() is not None
+                        ):
                             if monitor.returncode or not (folder / "observed").exists():
                                 raise Stop("INCONCLUSIVE", "Broker observer failed.")
                             proc.kill()
                             proc.wait()
-                            observed = proc.returncode == (-9 if sys.platform!="win32" else 1)
+                            observed = proc.returncode == (
+                                -9 if sys.platform != "win32" else 1
+                            )
                             break
                         refresh()
                         time.sleep(0.005 if monitor else 0.03)
