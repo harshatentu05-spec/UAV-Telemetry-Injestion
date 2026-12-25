@@ -1,13 +1,12 @@
 """Bounded process supervisor and experiment evidence."""
 
 import json
-from contextlib import ExitStack
-from .external import command
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
+from contextlib import ExitStack
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
@@ -15,6 +14,7 @@ from threading import Event
 from uuid import uuid4
 
 from . import __version__
+from .external import command
 from .stage import EXIT, LOCKED
 
 

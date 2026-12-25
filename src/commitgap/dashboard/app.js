@@ -103,13 +103,25 @@ function table(data) {
     data
       .map(
         (r) =>
-          `<tr><td>${badge(r.status)}</td><td>${link(r)}</td><td>${esc(r.config.project)}<div class="sub">${esc(r.config.implementation)}</div></td><td>${esc(r.config.scenario)}<div class="sub">${esc(r.database)} · ${esc(r.queue)}</div></td><td>${r.verification?.actual != null ? r.verification.actual + " / " + r.verification.expected : "—"}</td><td class="muted">${date(r)}</td><td><a class="accent" href="/api/runs/${r.id}?download=true">JSON ↓</a></td></tr>`,
+          `<tr><td>${badge(r.status)}</td><td>${link(r)}</td><td>${esc(r.config.project)}<div class="sub">${esc(r.config.implementation)}</div></td><td>${esc(r.config.scenario)}<div class="sub">${method(r.config)} · ${esc(r.database)} · ${esc(r.queue)}</div></td><td>${r.verification?.actual != null ? r.verification.actual + " / " + r.verification.expected : "—"}</td><td class="muted">${date(r)}</td><td><a class="accent" href="/api/runs/${r.id}?download=true">JSON ↓</a></td></tr>`,
       )
       .join("") +
     "</tbody></table></div>"
   );
 }
+function method(c) {
+  return c.integration === "instrumented"
+    ? "Instrumented worker"
+    : c.integration === "external"
+      ? "External worker"
+      : c.adapter === "orders"
+        ? "Built-in demo"
+        : "Handler adapter";
+}
 function quick() {
+  const profile = Object.values(settings.profiles)[0];
+  if (profile.integration !== "adapter")
+    return `<div class="panel pad"><small>Registered application</small><h2>${esc(profile.project)} · ${method(profile)}</h2><p>Run the local consumer with its own transaction and acknowledgement logic. Choose a registered implementation and checkpoint.</p><div class="tools"><a class="primary" href="#new">Configure experiment →</a></div></div>`;
   return `<div class="panel pad"><small>Guided test · Orders</small><h2>Can a committed order be written twice?</h2><p>Exit the worker just after SQL commit, then replay the outstanding batch. Compare the same inputs with and without a unique key.</p><div class="tools">${button("vulnerable", "Run vulnerable consumer", "primary")}${button("idempotent", "Run idempotent consumer")}</div></div>`;
 }
 function overview() {
@@ -122,7 +134,7 @@ function overview() {
         " · " +
         (rows.length
           ? "Local experiment history"
-          : "Start with the two order consumers below."),
+          : "Select a registered application or start the local example."),
     ) +
     stats([
       [
@@ -212,12 +224,19 @@ function wizard() {
     `<label>${label} · ${min}–${max}<input name="${key}" required type="number" min="${min}" max="${max}" value="${c[key]}"></label>`;
   function draw() {
     const controls = [
-      `<label>Registered adapter<select name="adapter">${opt(Object.keys(settings.profiles), c.adapter)}</select></label><p>Register trusted Python adapters at dashboard startup. The browser never accepts executable code.</p>`,
-      `<label>Implementation<select name="implementation">${opt(c.adapter === "orders" ? ["vulnerable", "idempotent", "inbox"] : [c.implementation], c.implementation)}</select></label><p>${c.adapter === "orders" ? "Vulnerable appends each delivery. Idempotent enforces a unique order key. Inbox first records the ID in a separate table in the same transaction." : "This implementation is registered by the local configuration."}</p>`,
+      `<label>Application and integration<select name="adapter">${Object.values(
+        settings.profiles,
+      )
+        .map(
+          (p) =>
+            `<option value="${esc(p.adapter)}" ${p.adapter === c.adapter ? "selected" : ""}>${esc(p.project)} · ${method(p)} · ${esc(p.adapter)}</option>`,
+        )
+        .join(
+          "",
+        )}</select></label><p>Register trusted Python adapters at dashboard startup. The browser never accepts executable code.</p>`,
+      `<label>Implementation<select name="implementation">${opt(settings.options[c.adapter].implementations, c.implementation)}</select></label><p>${c.adapter === "orders" ? "Vulnerable appends each delivery. Idempotent enforces a unique order key. Inbox first records the ID in a separate table in the same transaction." : "This implementation is registered by the local configuration."}</p>`,
       `<label>Checkpoint<select name="scenario">${opt(
-        Object.keys(settings.scenarios).filter(
-          (x) => c.mode === "local" || x !== "database-locked",
-        ),
+        settings.options[c.adapter].scenarios,
         c.scenario,
       )}</select></label><div class="hint" id="explain">${esc(settings.scenarios[c.scenario])}</div>`,
       `<div class="grid">${number("Unique events", "events", 2, 1000)}${number("Seed", "seed", 0, 2147483647)}${number("Total timeout (seconds)", "timeout", 1, 120)}${number("Recovery limit (seconds)", "recovery_timeout", 1, 120)}</div><p>Use the same seed and size when comparing implementations. The total timeout also caps recovery.</p>`,
@@ -226,7 +245,8 @@ function wizard() {
         detail("Event identity", c.event_key) +
         detail("Value check", c.value_column || "Disabled") +
         "<p>Order consumers should write one row per unique event.</p>",
-      detail("Environment", environment) +
+      detail("Integration", method(c)) +
+        detail("Environment", environment) +
         detail("Application", c.project + " / " + c.implementation) +
         detail("Scenario", c.scenario) +
         detail("Workload", c.events + " events · seed " + c.seed) +
@@ -286,6 +306,7 @@ function timeline(r) {
 }
 function evidence(r) {
   return (
+    detail("Integration", method(r.config)) +
     detail("Consumer", r.config.project + " / " + r.config.implementation) +
     detail("Checkpoint", r.config.scenario) +
     detail("Environment", r.database + " · " + r.queue) +
@@ -318,7 +339,7 @@ async function live(id) {
   }
   const n = r.config.events + (r.config.scenario === "duplicate" ? 1 : 0);
   const pending =
-    r.published == null
+    r.published == null || r.acknowledged == null
       ? "unknown"
       : Math.max(0, r.published - (r.acknowledged || 0));
   view.innerHTML =
@@ -329,7 +350,7 @@ async function live(id) {
       ["Redelivered", r.redelivered, "Recovery batch"],
       ["Elapsed", duration(r.duration_ms), r.phase],
     ]) +
-    `<div class="panel pad"><div class="spread"><strong>ACK progress · ${r.acknowledged || 0} / ${n}</strong>${badge(r.status)}</div><progress aria-label="Messages acknowledged" max="${n}" value="${r.acknowledged || 0}"></progress></div><div class="grid">${timeline(r)}<div class="panel pad"><h2>Worker · ${esc(r.phase)}</h2>${detail("Outstanding (inferred)", pending)}${evidence(r)}</div></div>`;
+    `<div class="panel pad"><div class="spread"><strong>ACK progress · ${r.acknowledged ?? "unobserved"} / ${n}</strong>${badge(r.status)}</div><progress aria-label="Messages acknowledged" max="${n}" ${r.acknowledged == null ? "" : 'value="' + r.acknowledged + '"'}></progress></div><div class="grid">${timeline(r)}<div class="panel pad"><h2>Worker · ${esc(r.phase)}</h2>${detail("Outstanding (inferred)", pending)}${evidence(r)}</div></div>`;
   timer = setTimeout(() => live(id).catch(error), 220);
 }
 function report(r) {
@@ -431,16 +452,23 @@ function integration() {
   view.innerHTML =
     title(
       "Integration",
-      "Register an adapter locally. Credentials stay in the server process.",
+      "Register trusted profiles at startup. Credentials stay in the server process.",
     ) +
-    `<div class="grid"><div class="panel pad"><h2>Environment</h2><div id="checks">Checking…</div><div class="tools">${button("doctor", "Check connections")}</div></div><div class="panel pad"><h2>Registered adapters</h2>${Object.values(
+    `<div class="grid"><div class="panel pad"><h2>Environment</h2><div id="checks">Checking…</div><div class="tools">${button("doctor", "Check connections")}</div></div><div class="panel pad"><h2>Registered applications</h2>${Object.values(
       settings.profiles,
     )
-      .map((p) => detail(p.project, p.adapter))
+      .map((p) => detail(p.project, method(p) + " · " + p.adapter))
       .join(
         "",
       )}<p>Mode and SQL mapping come from the startup profile. Stop the dashboard before switching profiles.</p></div></div>
- <div class="panel pad"><h2>Bring a Python consumer</h2><p>Wrap your handler in a trusted local adapter. CommitGap owns the transaction and acknowledgement. Run from the repository root to try the inventory example.</p>
+ <div class="panel pad"><h2>Application-owned transactions</h2><p>Review scripts locally before registration. Choose a profile in New experiment. The external observer cannot pinpoint commit. The instrumented worker can.</p>
+ <pre>commitgap dashboard --config examples/billing/commitgap.yaml --register examples/billing/external.yaml --allow-policy append --allow-policy inbox</pre>
+ <pre>from commitgap.external import checkpoint
+
+connection.commit()
+checkpoint("after-commit")
+channel.basic_ack(tag)</pre></div>
+ <div class="panel pad"><h2>Handler integration</h2><p>Wrap your handler in a trusted local adapter. CommitGap owns the transaction and acknowledgement. Run from the repository root to try the inventory example.</p>
  <pre>commitgap run --config examples/inventory.yaml
 commitgap dashboard --config examples/inventory.yaml</pre>
  <pre>from commitgap import Event, Transaction

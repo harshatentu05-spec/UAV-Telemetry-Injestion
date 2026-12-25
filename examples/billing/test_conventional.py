@@ -1,9 +1,15 @@
 """Ordinary pytest integration with direct Pika and psycopg2 assertions."""
 
-import json, os, random, subprocess, sys, time
+import json
+import os
+import random
+import subprocess
+import sys
+import time
 from contextlib import closing
 from pathlib import Path
-from uuid import uuid4, uuid5, NAMESPACE_URL
+from uuid import NAMESPACE_URL, uuid4, uuid5
+
 import pytest
 
 pytestmark = pytest.mark.skipif(
@@ -14,7 +20,8 @@ HERE = Path(__file__).parent
 
 
 def exercise(policy, n, point, tmp_path):
-    import pika, psycopg2
+    import pika
+    import psycopg2
 
     start = time.monotonic()
     ns = "billing_" + uuid4().hex

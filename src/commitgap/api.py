@@ -1,3 +1,4 @@
+from hashlib import sha256
 from pathlib import Path
 from threading import Event, Lock, Thread
 from uuid import uuid4
@@ -10,7 +11,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import store
 from .cli import doctor
-from .config import SCENARIOS, Config
+from .config import EXTERNAL, INSTRUMENTED, SCENARIOS, Config, read
 from .engine import run
 
 
@@ -26,7 +27,7 @@ class Selection(BaseModel):
     recovery_timeout: int
 
 
-def create_app(profile=Config(), directory=Path(".")):
+def create_app(profile=Config(), directory=Path("."), extra=(), policies=()):
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     registered = {profile.adapter: profile}
     if profile.adapter != "orders":
@@ -36,6 +37,57 @@ def create_app(profile=Config(), directory=Path(".")):
             db_port=profile.db_port,
             broker_port=profile.broker_port,
         )
+    roots = {profile.adapter: directory}
+    for path in extra:
+        if not path.is_file():
+            raise ValueError("Missing registration.")
+        cfg = read(path, {})
+        if cfg.adapter in registered or any(
+            getattr(cfg, k) != getattr(profile, k)
+            for k in ("mode", "db_port", "broker_port", "database")
+        ):
+            raise ValueError(
+                "Use distinct script names on the same isolated environment."
+            )
+        registered[cfg.adapter] = cfg
+        roots[cfg.adapter] = path.parent
+    fingerprints = {}
+    options = {}
+    for name, cfg in registered.items():
+        if name != "orders":
+            script = roots[name] / name
+            if (
+                script.is_symlink()
+                or not script.is_file()
+                or script.stat().st_size > 256000
+            ):
+                raise ValueError("Missing or invalid registered worker.")
+            fingerprints[name] = sha256(script.read_bytes()).hexdigest()
+        allowed = (
+            EXTERNAL
+            if cfg.integration == "external"
+            else INSTRUMENTED
+            if cfg.integration == "instrumented"
+            else set(SCENARIOS) - {"interrupt-worker"}
+        )
+        variants = (
+            ["vulnerable", "idempotent", "inbox"]
+            if name == "orders"
+            else [cfg.implementation]
+        )
+        if cfg.integration != "adapter":
+            for variant in policies:
+                Config.model_validate(cfg.model_dump() | {"implementation": variant})
+                if variant not in variants:
+                    variants.append(variant)
+        options[name] = {
+            "scenarios": [
+                s
+                for s in SCENARIOS
+                if s in allowed and (s != "database-locked" or cfg.mode == "local")
+            ],
+            "implementations": variants,
+        }
     lock = Lock()
     current = {"report": None, "stop": None}
 
@@ -58,7 +110,7 @@ def create_app(profile=Config(), directory=Path(".")):
 
     @app.get("/api/settings")
     def settings():
-        return {"profiles": registered, "scenarios": SCENARIOS}
+        return {"profiles": registered, "scenarios": SCENARIOS, "options": options}
 
     @app.get("/api/doctor")
     def check():
@@ -98,9 +150,17 @@ def create_app(profile=Config(), directory=Path(".")):
     def start(selection: Selection):
         base = registered.get(selection.adapter)
         if not base or (
-            base.adapter != "orders" and selection.implementation != base.implementation
+            selection.implementation not in options[base.adapter]["implementations"]
         ):
             raise HTTPException(422, "Unknown adapter or implementation.")
+        if base.adapter != "orders":
+            script = roots[base.adapter] / base.adapter
+            if (
+                script.is_symlink()
+                or not script.is_file()
+                or sha256(script.read_bytes()).hexdigest() != fingerprints[base.adapter]
+            ):
+                raise HTTPException(409, "Script changed. Restart and register again.")
         try:
             cfg = Config.model_validate(base.model_dump() | selection.model_dump())
         except ValidationError:
@@ -129,7 +189,7 @@ def create_app(profile=Config(), directory=Path(".")):
 
                     result = run(
                         cfg,
-                        directory=directory,
+                        directory=roots.get(cfg.adapter, directory),
                         run_id=key,
                         cancel=stop,
                         progress=update,

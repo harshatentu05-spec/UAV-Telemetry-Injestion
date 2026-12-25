@@ -89,6 +89,12 @@ def main():
                 )
         if name == "dashboard":
             sub.add_argument("--port", default=8765, type=int)
+            sub.add_argument(
+                "--register", action="append", type=Path, default=[], metavar="PROFILE"
+            )
+            sub.add_argument(
+                "--allow-policy", action="append", default=[], metavar="NAME"
+            )
         if name == "report":
             sub.add_argument("id")
         if name == "compare":
@@ -149,6 +155,14 @@ def main():
                 )
             if a.cmd == "doctor":
                 d = doctor(cfg)
+                if cfg.adapter != "orders":
+                    script = path.parent / cfg.adapter
+                    d["script"] = (
+                        "ready"
+                        if script.is_file() and not script.is_symlink()
+                        else "missing"
+                    )
+                    d["ok"] = d["ok"] and d["script"] == "ready"
                 out(
                     d,
                     "  ".join(f"{k}={v}" for k, v in d.items())
@@ -161,7 +175,7 @@ def main():
                 from .api import create_app
 
                 uvicorn.run(
-                    create_app(cfg, path.parent),
+                    create_app(cfg, path.parent, a.register, a.allow_policy),
                     host="127.0.0.1",
                     port=a.port,
                     access_log=False,

@@ -62,7 +62,8 @@ def publish(folder, cfg, name, manifest, channel):
     journal(folder, "submitted", submitted=len(messages))
     for n, item in enumerate(messages, 1):
         if channel:
-            channel.basic_publish("", name, json.dumps(item).encode(), mandatory=True)
+            wire = {cfg.wire_id: item["id"], cfg.wire_value: item["value"]}
+            channel.basic_publish("", name, json.dumps(wire).encode(), mandatory=True)
         if n % 25 == 0 or n == len(messages):
             journal(folder, "published", published=n)
     return messages

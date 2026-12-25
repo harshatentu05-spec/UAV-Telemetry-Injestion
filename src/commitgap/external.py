@@ -1,9 +1,10 @@
 """A cooperative hook plus a fixed loopback launch contract for batch workers."""
 
 import os
-from pathlib import Path
 import sys
 import time
+from pathlib import Path
+
 from .services import queue
 from .stage import EXIT, journal
 

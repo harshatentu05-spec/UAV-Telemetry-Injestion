@@ -1,0 +1,79 @@
+import os
+from pathlib import Path
+
+import pytest
+
+from commitgap.config import Config, read
+from commitgap.engine import run
+from commitgap.external import checkpoint
+from commitgap.pytest_plugin import Result
+
+HERE = Path(__file__).resolve().parents[1] / "examples/billing"
+
+
+def test_safe_registration():
+    for bad in [
+        dict(mode="local"),
+        dict(scenario="crash-after-commit"),
+        dict(adapter="../app.py"),
+    ]:
+        with pytest.raises(ValueError):
+            read(HERE / "external.yaml", bad)
+
+
+def test_hook_inert(monkeypatch):
+    monkeypatch.delenv("COMMITGAP_TRACE_DIR", raising=False)
+    checkpoint("after-commit")
+
+
+def test_diagnostics():
+    r = Result(run(Config(implementation="vulnerable", events=3)))
+    with pytest.raises(pytest.fail.Exception, match="excess=3"):
+        r.assert_passed()
+
+
+@pytest.mark.skipif(
+    "rabbitmq" not in os.getenv("COMMITGAP_TEST_MODES", ""), reason="live only"
+)
+@pytest.mark.parametrize("scenario", ["normal", "duplicate", "consumer-offline"])
+def test_uninstrumented(scenario):
+    r = run(read(HERE / "external.yaml", {"scenario": scenario}), directory=HERE)
+    assert r["status"] == "PASS", r
+    assert r["redelivered"] is None and r["acknowledged"] is None
+
+
+@pytest.mark.skipif(
+    "rabbitmq" not in os.getenv("COMMITGAP_TEST_MODES", ""), reason="live only"
+)
+@pytest.mark.parametrize(
+    "scenario,expected,replayed",
+    [
+        ("crash-before-commit", 100, 10),
+        ("crash-mid-ack", 105, 5),
+        ("crash-after-commit", 110, 10),
+    ],
+)
+def test_real_batches(scenario, expected, replayed):
+    r = run(
+        read(
+            HERE / "commitgap.yaml", {"scenario": scenario, "implementation": "append"}
+        ),
+        directory=HERE,
+    )
+    assert r["verification"]["actual"] == expected and r["redelivered"] == replayed
+    assert r["effects_at_exit"] == (0 if scenario == "crash-before-commit" else 10)
+
+
+def test_wire_mapping(tmp_path):
+    import json
+    from unittest.mock import Mock
+
+    from commitgap.stage import publish
+
+    c = read(HERE / "external.yaml", {"wire_id": "requestId", "wire_value": "amount"})
+    ch = Mock()
+    publish(tmp_path, c, "local", [{"id": "one", "value": 17}], ch)
+    assert json.loads(ch.basic_publish.call_args.args[2]) == {
+        "requestId": "one",
+        "amount": 17,
+    }

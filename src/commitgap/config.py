@@ -46,6 +46,8 @@ class Config(BaseModel):
     table: str = Field("orders", pattern=IDENT)
     event_key: str = Field("event_id", pattern=IDENT)
     value_column: str | None = Field("cents", pattern=IDENT)
+    wire_id: str = Field("id", pattern=r"^[a-zA-Z][a-zA-Z0-9_]{0,49}$")
+    wire_value: str = Field("value", pattern=r"^[a-zA-Z][a-zA-Z0-9_]{0,49}$")
     queue_prefix: str = Field("events", pattern=IDENT)
     database: str = Field("commitgap_test", pattern=r"^commitgap_[a-z0-9_]{0,20}test$")
     db_port: int = Field(55432, ge=1024, le=65535)
@@ -53,6 +55,13 @@ class Config(BaseModel):
 
     @model_validator(mode="after")
     def check(self):
+        if self.wire_id == self.wire_value or (
+            self.integration == "adapter"
+            and (self.wire_id, self.wire_value) != ("id", "value")
+        ):
+            raise ValueError(
+                "Use separate wire fields only for registered applications."
+            )
         if self.integration != "adapter":
             if self.mode != "rabbitmq" or self.adapter == "orders":
                 raise ValueError(
