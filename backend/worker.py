@@ -1,3 +1,4 @@
+from uuid import UUID
 import os
 import json
 import time
@@ -19,7 +20,7 @@ message_buffer = []
 
 def get_db_connection():
     try:
-        return psycopg2.connect(DATABASE_URL)
+        return psycopg2.connect(DATABASE_URL, connect_timeout=4)
     except psycopg2.OperationalError as e:
         logger.error(f"Database connection failed: {e}")
         return None
@@ -52,36 +53,25 @@ def flush_buffer_to_db(ch):
 
     conn = get_db_connection()
     if not conn:
-        logger.error("DB offline. Routing entire batch to DLQ.")
-        for tag in tags:
-            ch.basic_reject(delivery_tag=tag, requeue=False)
-        message_buffer.clear()
-        return
+        raise RuntimeError("Database unavailable, close channel to requeue")
 
     try:
         with conn.cursor() as cur:
-            query = """
+            execute_values(cur, """
                 INSERT INTO drone_telemetry_records
-                (drone_id, timestamp, flight_dynamics, propulsion_systems, tactical_sensors)
-                VALUES %s
-            """
-            execute_values(cur, query, records)
+                (drone_id, timestamp, flight_dynamics, propulsion_systems, tactical_sensors, event_id)
+                VALUES %s ON CONFLICT (event_id) DO NOTHING
+            """, records)
         conn.commit()
-
-        for tag in tags:
-            ch.basic_ack(delivery_tag=tag)
-
-        logger.info(f"Successfully bulk-persisted {len(records)} records.")
-
-    except Exception as e:
-        logger.error(f"Bulk insert failed: {e}. Routing entire batch to DLQ.")
-        conn.rollback()
-        for tag in tags:
-            ch.basic_reject(delivery_tag=tag, requeue=False)
     finally:
-        if conn:
-            conn.close()
-        message_buffer.clear()
+        conn.close()
+
+    # A lost ACK is ambiguous. Let the channel close and replay outstanding
+    # deliveries. Never reject tags that may have already been acknowledged.
+    for tag in tags:
+        ch.basic_ack(delivery_tag=tag)
+    message_buffer.clear()
+
 
 def process_message(ch, method, properties, body):
     global message_buffer
@@ -89,6 +79,11 @@ def process_message(ch, method, properties, body):
         payload = json.loads(body)
 
         # Map incoming packet structure (location & telemetry) to DB columns
+        key = payload.get("event_id")
+        if key is not None:
+            key = str(UUID(key))
+        if not isinstance(payload.get("device_id"), str) or not payload["device_id"].strip():
+            raise ValueError("missing device")
         loc = payload.get('location', {})
         tel = payload.get('telemetry', {})
 
@@ -113,7 +108,7 @@ def process_message(ch, method, properties, body):
             payload.get('timestamp', time.time()),
             json.dumps(flight_dynamics),
             json.dumps(propulsion_systems),
-            json.dumps(tactical_sensors)
+            json.dumps(tactical_sensors), key
         )
 
         message_buffer.append({
@@ -121,12 +116,14 @@ def process_message(ch, method, properties, body):
             'record': record
         })
 
-        if len(message_buffer) >= BATCH_SIZE:
-            flush_buffer_to_db(ch)
-
-    except Exception as e:
-        logger.error(f"Failed to parse or buffer message: {e}")
+    except (ValueError, TypeError, AttributeError) as exc:
+        logger.warning("Invalid message: %s", exc)
         ch.basic_reject(delivery_tag=method.delivery_tag, requeue=False)
+        return
+
+    if len(message_buffer) >= BATCH_SIZE:
+        flush_buffer_to_db(ch)
+
 
 def schedule_flush(connection, channel):
     # Run on the consumer thread so ACKs stay on their original channel.
@@ -141,6 +138,7 @@ if __name__ == "__main__":
     time.sleep(5)
 
     while True:
+        connection = None
         try:
             # Delivery tags are channel-specific. RabbitMQ requeues unacked rows.
             message_buffer.clear()
@@ -150,9 +148,13 @@ if __name__ == "__main__":
             logger.info("Worker actively consuming from uav_telemetry queue.")
             schedule_flush(connection, channel)
             channel.start_consuming()
-        except pika.exceptions.AMQPConnectionError:
-            logger.error("RabbitMQ connection lost. Retrying in 5 seconds...")
-            time.sleep(5)
-        except Exception as e:
-            logger.critical(f"Worker crashed: {e}")
-            time.sleep(5)
+        except Exception:
+            logger.exception("Worker stopped. Retrying in five seconds")
+        finally:
+            if connection and connection.is_open:
+                try:
+                    connection.close()
+                except Exception:
+                    logger.exception("Channel cleanup failed")
+            message_buffer.clear()
+        time.sleep(5)
