@@ -138,6 +138,11 @@ def stage(folder, action, offset):
     cfg = Config.model_validate_json((folder / "config").read_text())
     schema = folder.name
     name = cfg.queue_prefix + "_" + schema
+    if action == "watch":
+        from .external import watch
+
+        watch(cfg, folder)
+        return
     if action == "cleanup":
         try:
             with database(cfg, folder, schema, drop=True) as (conn, _):
@@ -148,12 +153,19 @@ def stage(folder, action, offset):
         journal(folder, "resources released")
         return
     if action == "setup":
-        app = adapter(folder, cfg)
+        app = adapter(folder, cfg) if cfg.integration == "adapter" else orders
         manifest = make_manifest(cfg, app)
         with database(cfg, folder, schema, create=True) as (conn, cur):
-            app.setup(Transaction(cur, cfg.mode != "local"), cfg.implementation)
+            if cfg.integration == "adapter":
+                app.setup(Transaction(cur, cfg.mode != "local"), cfg.implementation)
             conn.commit()
-            cur.execute(f'SELECT COUNT(*) FROM "{cfg.table}"')
+            if cfg.integration == "adapter":
+                cur.execute(f'SELECT COUNT(*) FROM "{cfg.table}"')
+            else:
+                cur.execute(
+                    "SELECT count(*) FROM information_schema.tables WHERE table_schema=%s",
+                    (schema,),
+                )
             if cur.fetchone()[0]:
                 raise Incomplete()
         journal(folder, "empty database verified", effects=0)
@@ -167,6 +179,9 @@ def stage(folder, action, offset):
         consume(folder, cfg, name, schema, messages[offset:], action == "recover")
         return
     with database(cfg, folder, schema) as (_, cur):
+        if action == "inspect" and cfg.scenario == "interrupt-worker":
+            journal(folder, "external interruption observed")
+            return
         if action == "inspect":
             cur.execute(f'SELECT COUNT(*) FROM "{cfg.table}"')
             journal(folder, "effects after interruption", effects=cur.fetchone()[0])

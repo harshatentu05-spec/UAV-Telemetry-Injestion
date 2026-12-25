@@ -1,6 +1,8 @@
 """Bounded process supervisor and experiment evidence."""
 
 import json
+from contextlib import ExitStack
+from .external import command
 import sqlite3
 import subprocess
 import sys
@@ -43,6 +45,13 @@ def snapshot(r, folder, started):
     r["redelivered"] = max(
         (e["deliveries"] for e in events if e["step"] == "redelivered"), default=0
     )
+    if r["config"]["integration"] != "adapter":
+        for metric, field in (
+            ("acknowledged", "acks"),
+            ("redelivered", "broker_replays"),
+        ):
+            values = [e[field] for e in events if field in e]
+            r[metric] = sum(values) if values else None
     r["duration_ms"] = round(1000 * (time.monotonic() - started), 1)
     r["failed_attempts"] = sum(
         e["step"] in ("process exit observed", "stage error") for e in events
@@ -75,6 +84,8 @@ def run(cfg, *, directory=Path("."), cancel=None, progress=None, run_id=None):
         timeline=[],
         cleanup="pending",
     )
+    application = cfg.integration != "adapter"
+    interrupt = cfg.scenario == "interrupt-worker"
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp) / ("cg_" + key)
         folder.mkdir()
@@ -92,27 +103,74 @@ def run(cfg, *, directory=Path("."), cancel=None, progress=None, run_id=None):
                 raise Stop("CANCELLED", "Stopped by operator.")
             r["phase"] = action
             refresh()
-            with subprocess.Popen(
-                [
-                    sys.executable,
-                    "-m",
-                    "commitgap.stage",
-                    str(folder),
-                    action,
-                    str(offset),
-                ],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            ) as proc:
+            args = [
+                sys.executable,
+                "-m",
+                "commitgap.stage",
+                str(folder),
+                action,
+                str(offset),
+            ]
+            env = None
+            observed = False
+            if application and action in ("first", "recover"):
+                if sha256(source.read_bytes()).hexdigest() != r["adapter_sha256"]:
+                    raise Stop("INCONCLUSIVE", "Registered script changed.")
+                args, env = command(cfg, folder, source, action == "first")
+
+            def spawn(cmd, env=None):
+                return subprocess.Popen(
+                    cmd,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+
+            def stop_child(child):
+                if child.poll() is None:
+                    child.kill()
+                child.wait()
+
+            with ExitStack() as stack:
+                monitor = None
+                if interrupt and action == "first":
+                    monitor = spawn(
+                        [
+                            sys.executable,
+                            "-m",
+                            "commitgap.stage",
+                            str(folder),
+                            "watch",
+                            "0",
+                        ]
+                    )
+                    stack.callback(stop_child, monitor)
+                    while not (folder/"armed").exists():
+                        if cancel.is_set():
+                            raise Stop("CANCELLED","Stopped by operator.")
+                        if time.monotonic()>=limit:
+                            raise Stop("TIMEOUT","Observer startup exceeded deadline.")
+                        if monitor.poll() is not None:
+                            raise Stop("INFRASTRUCTURE ERROR","Broker observer startup failed.")
+                        time.sleep(.01)
+                proc = spawn(args, env)
+                stack.callback(stop_child, proc)
                 try:
                     while proc.poll() is None:
                         if not cleaning and cancel.is_set():
                             raise Stop("CANCELLED", "Stopped by operator.")
                         if time.monotonic() >= limit:
                             raise Stop("TIMEOUT", f"Deadline exceeded during {action}.")
+                        if monitor and ((folder/"observed").exists() or monitor.poll() is not None):
+                            if monitor.returncode or not (folder / "observed").exists():
+                                raise Stop("INCONCLUSIVE", "Broker observer failed.")
+                            proc.kill()
+                            proc.wait()
+                            observed = proc.returncode == (-9 if sys.platform!="win32" else 1)
+                            break
                         refresh()
-                        time.sleep(0.03)
+                        time.sleep(0.005 if monitor else 0.03)
                 finally:
                     if proc.poll() is None:
                         proc.kill()
@@ -122,6 +180,18 @@ def run(cfg, *, directory=Path("."), cancel=None, progress=None, run_id=None):
                 raise Stop("CANCELLED", "Stopped by operator.")
             if time.monotonic() >= limit:
                 raise Stop("TIMEOUT", f"Deadline exceeded during {action}.")
+            if monitor:
+                if not observed:
+                    raise Stop(
+                        "INCONCLUSIVE",
+                        "Worker finished before an interruption could be confirmed.",
+                    )
+                note(
+                    folder,
+                    "process exit observed",
+                    ready=int((folder / "observed").read_text()),
+                )
+                return
             if proc.returncode != expected:
                 if proc.returncode in (0, 75):
                     raise Stop(
@@ -157,7 +227,8 @@ def run(cfg, *, directory=Path("."), cancel=None, progress=None, run_id=None):
                     )
                 data = source.read_bytes()
                 r["adapter_sha256"] = sha256(data).hexdigest()
-                (folder / "adapter.py").write_bytes(data)
+                if not application:
+                    (folder / "adapter.py").write_bytes(data)
             launch("setup")
             messages = (folder / "messages").read_bytes()
             r["workload_sha256"] = sha256(messages).hexdigest()
@@ -181,25 +252,29 @@ def run(cfg, *, directory=Path("."), cancel=None, progress=None, run_id=None):
                 launch(
                     "first", expected=EXIT if cfg.scenario.startswith("crash-") else 0
                 )
-            if cfg.scenario.startswith("crash-") or cfg.scenario == "database-locked":
+            if (
+                interrupt
+                or cfg.scenario.startswith("crash-")
+                or cfg.scenario == "database-locked"
+            ):
                 recovery = time.monotonic()
                 deadline = min(deadline, recovery + cfg.recovery_timeout)
                 launch("inspect")
                 r["effects_at_exit"] = r["effects"]
                 required = cfg.events // 2 if cfg.scenario == "crash-mid-ack" else 0
-                if r["acknowledged"] != required:
+                if not application and r["acknowledged"] != required:
                     raise Stop(
                         "INCONCLUSIVE", "ACK prefix differs from requested checkpoint."
                     )
                 note(folder, "replacement worker requested")
                 launch("recover", offset=required)
                 r["recovery_ms"] = round(1000 * (time.monotonic() - recovery), 1)
-                if r["redelivered"] != cfg.events - required:
+                if not application and r["redelivered"] != cfg.events - required:
                     raise Stop("INCONCLUSIVE", "Incomplete redelivery evidence.")
                 deadline = started + cfg.timeout
             if (
                 r["published"] != r["submitted"]
-                or r["acknowledged"] != r["published"]
+                or (not application and r["acknowledged"] != r["published"])
                 or r["unique_submitted"] != cfg.events
             ):
                 raise Stop("INCONCLUSIVE", "Publication or ACK accounting incomplete.")
@@ -225,6 +300,20 @@ def run(cfg, *, directory=Path("."), cancel=None, progress=None, run_id=None):
                     "FAIL",
                     "Effects persisted before the runner committed. Check adapter transaction ownership.",
                 )
+            if application and not result["issues"]:
+                if (
+                    r["acknowledged"] is not None
+                    and r["acknowledged"] != r["published"]
+                ):
+                    raise Stop(
+                        "INCONCLUSIVE",
+                        "Application ACK observations disagree with publication.",
+                    )
+                if cfg.scenario.startswith("crash-") and r["redelivered"] == 0:
+                    raise Stop(
+                        "INCONCLUSIVE",
+                        "No observed replay at the requested checkpoint.",
+                    )
             r["status"] = "FAIL" if result["issues"] else "PASS"
             r["message"] = (
                 "Database effects differ from the manifest."

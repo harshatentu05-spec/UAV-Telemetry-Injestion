@@ -1,0 +1,11 @@
+project: billing
+mode: rabbitmq
+integration: external
+adapter: worker.py
+implementation: unique
+table: charges
+event_key: reference
+events: 100
+timeout: 60
+recovery_timeout: 25
+scenario: normal
