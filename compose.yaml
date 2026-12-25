@@ -1,0 +1,35 @@
+name: commitgap-lab
+services:
+  database:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: commitgap
+      POSTGRES_DB: commitgap_test
+      POSTGRES_PASSWORD: ${COMMITGAP_DB_PASSWORD:?Set a disposable test password}
+    ports:
+      - "127.0.0.1:55432:5432"
+    tmpfs:
+      - /var/lib/postgresql/data:size=256m
+    mem_limit: 512m
+    cpus: 1
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "commitgap", "-d", "commitgap_test", "-h","127.0.0.1"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  broker:
+    image: rabbitmq:4-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: commitgap
+      RABBITMQ_DEFAULT_PASS: ${COMMITGAP_BROKER_PASSWORD:?Set a disposable test password}
+      RABBITMQ_DEFAULT_VHOST: commitgap_test
+      ERL_FLAGS: "+S 2:2"
+    ports:
+      - "127.0.0.1:55672:5672"
+    mem_limit: 768m
+    cpus: 1
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 5s
+      timeout: 8s
+      retries: 24

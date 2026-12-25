@@ -1,0 +1,551 @@
+{
+  "version": "0.2.0",
+  "mode": "postgres",
+  "db_version": "16.2",
+  "python": "3.12.16",
+  "machine": "x86_64",
+  "os": "Linux",
+  "seed": 42,
+  "groups": [
+    {
+      "events": 3,
+      "scenario": "normal",
+      "implementation": "vulnerable",
+      "observations": [
+        [
+          "217d3b29bd17413bbb98c196ebd3dfd2",
+          3,
+          945.8,
+          null
+        ],
+        [
+          "b2b0c282711549dabfb005aa80c48c51",
+          3,
+          823.6,
+          null
+        ],
+        [
+          "688a57b71594423b827dbe2a369b04a9",
+          3,
+          855.7,
+          null
+        ]
+      ],
+      "median_ms": 855.7,
+      "sample_sd_ms": 63.4
+    },
+    {
+      "events": 3,
+      "scenario": "normal",
+      "implementation": "idempotent",
+      "observations": [
+        [
+          "f6d6a93df13f4309b79286e7b1b95a9a",
+          3,
+          1007.9,
+          null
+        ],
+        [
+          "3596970913974e98903548229cd0e0ea",
+          3,
+          885.4,
+          null
+        ],
+        [
+          "9941d968dff441aab30a27d0ffb673ca",
+          3,
+          824.1,
+          null
+        ]
+      ],
+      "median_ms": 885.4,
+      "sample_sd_ms": 93.6
+    },
+    {
+      "events": 3,
+      "scenario": "crash-before-commit",
+      "implementation": "vulnerable",
+      "observations": [
+        [
+          "e04d640e86b14530be0166493505e4b4",
+          3,
+          1251.6,
+          428.5
+        ],
+        [
+          "1c5acea48d4c45ce8f70e9151dcd19fa",
+          3,
+          1761.0,
+          974.5
+        ],
+        [
+          "bb8328461877401dbe6351ca64b5f450",
+          3,
+          1189.7,
+          397.6
+        ]
+      ],
+      "median_ms": 1251.6,
+      "sample_sd_ms": 313.5
+    },
+    {
+      "events": 3,
+      "scenario": "crash-before-commit",
+      "implementation": "idempotent",
+      "observations": [
+        [
+          "be6502ab161b4349a73f7a0706b6cc32",
+          3,
+          1282.3,
+          397.4
+        ],
+        [
+          "84a726b5f1c247aa9e1e139ad2ac4910",
+          3,
+          1128.2,
+          366.3
+        ],
+        [
+          "888f2d1bdf7542c9a94e69af170ea41c",
+          3,
+          1294.6,
+          335.2
+        ]
+      ],
+      "median_ms": 1282.3,
+      "sample_sd_ms": 92.7
+    },
+    {
+      "events": 3,
+      "scenario": "crash-after-commit",
+      "implementation": "vulnerable",
+      "observations": [
+        [
+          "ad6d74df17084ce4bc9bf3b8dd111ed2",
+          6,
+          1392.8,
+          501.7
+        ],
+        [
+          "2f07d63c16da4060bd3cd4ef1d54b377",
+          6,
+          1233.0,
+          396.6
+        ],
+        [
+          "515c69058754475fb8eff3bce63d1b91",
+          6,
+          1099.9,
+          366.4
+        ]
+      ],
+      "median_ms": 1233.0,
+      "sample_sd_ms": 146.7
+    },
+    {
+      "events": 3,
+      "scenario": "crash-after-commit",
+      "implementation": "idempotent",
+      "observations": [
+        [
+          "96bf7fd8fb6c494ea994525d6a1fbecc",
+          3,
+          1343.5,
+          429.3
+        ],
+        [
+          "65c1a6c76bab4f39bd89f3b185c91616",
+          3,
+          1233.6,
+          398.6
+        ],
+        [
+          "6f4b151bb4ab45299c648ed8b16dcb9a",
+          3,
+          1190.6,
+          458.5
+        ]
+      ],
+      "median_ms": 1233.6,
+      "sample_sd_ms": 78.9
+    },
+    {
+      "events": 3,
+      "scenario": "crash-mid-ack",
+      "implementation": "vulnerable",
+      "observations": [
+        [
+          "e2842b79051446259b162c86b0035b03",
+          5,
+          1098.9,
+          366.9
+        ],
+        [
+          "ccb2ceab4b9242c19a11002203589ece",
+          5,
+          1005.5,
+          335.6
+        ],
+        [
+          "83692001045f429c968b6e8029c3d954",
+          5,
+          1065.1,
+          365.0
+        ]
+      ],
+      "median_ms": 1065.1,
+      "sample_sd_ms": 47.3
+    },
+    {
+      "events": 3,
+      "scenario": "crash-mid-ack",
+      "implementation": "idempotent",
+      "observations": [
+        [
+          "db8eebe1a47947ec904319dc00c722f2",
+          3,
+          1092.1,
+          361.7
+        ],
+        [
+          "b799addea0b24588b6f86d3893a003f9",
+          3,
+          1005.7,
+          334.8
+        ],
+        [
+          "0108656554d54769821a8e35f924a0ef",
+          3,
+          1036.6,
+          305.1
+        ]
+      ],
+      "median_ms": 1036.6,
+      "sample_sd_ms": 43.8
+    },
+    {
+      "events": 3,
+      "scenario": "duplicate",
+      "implementation": "vulnerable",
+      "observations": [
+        [
+          "a5e37cba934741a09aaeb44d56b5dd21",
+          4,
+          760.7,
+          null
+        ],
+        [
+          "b79f711e88ce4641b8dd63c8bf51f433",
+          4,
+          609.4,
+          null
+        ],
+        [
+          "56283fb6435140de8e6133c09163f6bb",
+          4,
+          699.6,
+          null
+        ]
+      ],
+      "median_ms": 699.6,
+      "sample_sd_ms": 76.1
+    },
+    {
+      "events": 3,
+      "scenario": "duplicate",
+      "implementation": "idempotent",
+      "observations": [
+        [
+          "de19a3c8e2af4dfe92824c5f2ba5a366",
+          3,
+          731.1,
+          null
+        ],
+        [
+          "f3a4f056b33a4f5fb40da9f7fba0ab7b",
+          3,
+          669.2,
+          null
+        ],
+        [
+          "adaa26a58b3f4eeabb451c66f8442da0",
+          3,
+          669.0,
+          null
+        ]
+      ],
+      "median_ms": 669.2,
+      "sample_sd_ms": 35.8
+    },
+    {
+      "events": 100,
+      "scenario": "normal",
+      "implementation": "vulnerable",
+      "observations": [
+        [
+          "91d0bb1266d24330a44bfce592bd2b06",
+          100,
+          700.1,
+          null
+        ],
+        [
+          "311687eaa86c422abdf40377915082f1",
+          100,
+          670.3,
+          null
+        ],
+        [
+          "791cdd2567134e098de9fb815338199d",
+          100,
+          731.2,
+          null
+        ]
+      ],
+      "median_ms": 700.1,
+      "sample_sd_ms": 30.5
+    },
+    {
+      "events": 100,
+      "scenario": "normal",
+      "implementation": "idempotent",
+      "observations": [
+        [
+          "45c7be809808485789229ec7c92d8bd2",
+          100,
+          702.9,
+          null
+        ],
+        [
+          "314c8a2582d34ac8bbd44d488bb40554",
+          100,
+          730.2,
+          null
+        ],
+        [
+          "870677208f384285a1d05fda06c80938",
+          100,
+          731.1,
+          null
+        ]
+      ],
+      "median_ms": 730.2,
+      "sample_sd_ms": 16.0
+    },
+    {
+      "events": 100,
+      "scenario": "crash-before-commit",
+      "implementation": "vulnerable",
+      "observations": [
+        [
+          "c6a7e5b3354f42ae8b7f6466ebbe6da0",
+          100,
+          1068.0,
+          335.5
+        ],
+        [
+          "7d76c7987fe040a9a833a728f02b2fd2",
+          100,
+          1037.4,
+          365.5
+        ],
+        [
+          "ca148ec966aa45ee9cd9bb23ce639608",
+          100,
+          1067.0,
+          365.7
+        ]
+      ],
+      "median_ms": 1067.0,
+      "sample_sd_ms": 17.4
+    },
+    {
+      "events": 100,
+      "scenario": "crash-before-commit",
+      "implementation": "idempotent",
+      "observations": [
+        [
+          "a417b50b5ed549cfafdb25da87e3b81f",
+          100,
+          1036.1,
+          366.4
+        ],
+        [
+          "844bca103efa413baafaf8c0c5ebf55f",
+          100,
+          1071.3,
+          335.5
+        ],
+        [
+          "92ffcc5e23c34845960735e0734ce921",
+          100,
+          1097.8,
+          396.1
+        ]
+      ],
+      "median_ms": 1071.3,
+      "sample_sd_ms": 31.0
+    },
+    {
+      "events": 100,
+      "scenario": "crash-after-commit",
+      "implementation": "vulnerable",
+      "observations": [
+        [
+          "c8c4f7e7557e4053896b3ae8ae7d85fa",
+          200,
+          1097.9,
+          396.1
+        ],
+        [
+          "797b7098e3944edda18cb0ac91fdff46",
+          200,
+          1252.4,
+          427.6
+        ],
+        [
+          "0f447b43416845d19d5e14e42e0d147e",
+          200,
+          1291.3,
+          496.1
+        ]
+      ],
+      "median_ms": 1252.4,
+      "sample_sd_ms": 102.3
+    },
+    {
+      "events": 100,
+      "scenario": "crash-after-commit",
+      "implementation": "idempotent",
+      "observations": [
+        [
+          "a0ac9be2518444dfbb9c984bb9944e59",
+          100,
+          1007.7,
+          335.4
+        ],
+        [
+          "6e5ea83665a2458f9356b04763ee21fe",
+          100,
+          1079.9,
+          366.2
+        ],
+        [
+          "949be71479914f18bfcae54c31c55123",
+          100,
+          1190.0,
+          366.3
+        ]
+      ],
+      "median_ms": 1079.9,
+      "sample_sd_ms": 91.8
+    },
+    {
+      "events": 100,
+      "scenario": "crash-mid-ack",
+      "implementation": "vulnerable",
+      "observations": [
+        [
+          "480d0a478d504c28b41315ec613d2c38",
+          150,
+          1163.8,
+          366.7
+        ],
+        [
+          "e5386d471d0f4861bbd5833287e2cd4d",
+          150,
+          1129.6,
+          365.6
+        ],
+        [
+          "77928d1a63634fb4bd01743ef4d55dce",
+          150,
+          944.3,
+          304.5
+        ]
+      ],
+      "median_ms": 1129.6,
+      "sample_sd_ms": 118.1
+    },
+    {
+      "events": 100,
+      "scenario": "crash-mid-ack",
+      "implementation": "idempotent",
+      "observations": [
+        [
+          "16417db756744541ae5aa75a1648d018",
+          100,
+          1168.4,
+          399.6
+        ],
+        [
+          "8f0dd28e8a8d45259ce8624f5376eee6",
+          100,
+          1220.2,
+          336.0
+        ],
+        [
+          "fff3f746c2cf4b6bba6d4f299f002e4a",
+          100,
+          1129.3,
+          396.7
+        ]
+      ],
+      "median_ms": 1168.4,
+      "sample_sd_ms": 45.6
+    },
+    {
+      "events": 100,
+      "scenario": "duplicate",
+      "implementation": "vulnerable",
+      "observations": [
+        [
+          "a889561488f34786910468d144a109e1",
+          101,
+          712.9,
+          null
+        ],
+        [
+          "e234ebab33d24f0dbc28e0c4d364f256",
+          101,
+          701.1,
+          null
+        ],
+        [
+          "ed66be250b4a445c965dc64aa430bd4f",
+          101,
+          701.1,
+          null
+        ]
+      ],
+      "median_ms": 701.1,
+      "sample_sd_ms": 6.8
+    },
+    {
+      "events": 100,
+      "scenario": "duplicate",
+      "implementation": "idempotent",
+      "observations": [
+        [
+          "e9f68291b1ca49bc93fcdbffbb348668",
+          100,
+          669.7,
+          null
+        ],
+        [
+          "c05407163c43476eae31d7375b8c5f88",
+          100,
+          710.3,
+          null
+        ],
+        [
+          "90f4efd1eb9f48e4a5928dd0073b2780",
+          100,
+          701.2,
+          null
+        ]
+      ],
+      "median_ms": 701.2,
+      "sample_sd_ms": 21.3
+    }
+  ]
+}

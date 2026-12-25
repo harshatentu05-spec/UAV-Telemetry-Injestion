@@ -1,0 +1,9 @@
+project: inventory
+adapter: inventory.py
+implementation: ledger
+table: movements
+event_key: reference
+value_column: delta
+scenario: crash-after-commit
+events: 25
+seed: 42

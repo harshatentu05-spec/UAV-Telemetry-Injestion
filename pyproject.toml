@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "commitgap"
+version = "0.2.0"
+license = {file = "LICENSE"}
+description = "Local process-crash and SQL effect tests for Python consumers"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["fastapi>=0.115,<1", "pydantic>=2.8,<3", "uvicorn>=0.30,<1", "PyYAML>=6,<7"]
+[project.optional-dependencies]
+live = ["pika>=1.3.2,<2","psycopg2-binary>=2.9.10,<3"]
+test = ["httpx>=0.27,<1","pytest>=8,<10"]
+[project.scripts]
+commitgap = "commitgap.cli:main"
+[tool.setuptools.package-data]
+commitgap = ["dashboard/*"]
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,6 @@
+mode: rabbitmq
+project: orders
+events: 20
+scenario: crash-after-commit
+timeout: 60
+recovery_timeout: 20

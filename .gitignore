@@ -1,20 +1,11 @@
-﻿# Python
 __pycache__/
 *.py[cod]
-.pytest_cache/
+*.egg-info/
 .venv/
-venv/
-
-# Secrets and local environment
+.pytest_cache/
+.ruff_cache/
 .env
-.env.*
-!.env.example
-
-# Node
-node_modules/
+.commitgap/
+.commitgap
+build/
 dist/
-
-# IDE and local backups
-.idea/
-*.before-route-integration
-*.battery-backup

@@ -1,84 +1,96 @@
 # CommitGap
 
-**What happens when your SQL transaction commits and the consumer dies before RabbitMQ gets the ACK?** This regression lab runs the original SKYGRID consumer and a revised version against the same event manifest. It kills child processes at defined transaction boundaries and checks durable effects, including payload changes that a row count would miss.
+Crash a Python message consumer at the SQL commit boundary. Replay outstanding deliveries. Check exactly which database effects survived.
 
-[Experiment data](lab/example.json) · [22-way engineering review](RESEARCH.md) · [Original SKYGRID application instructions](SKYGRID.md)
+**Local developer preview · Python 3.11+ · MIT**
+[Adapter guide](docs/adapters.md) · [Checkpoints and verification](docs/engine.md) · [Measurements](benchmarks/README.md) · [Contributing](CONTRIBUTING.md)
 
-## Measured results
+![Two measured order runs showing 20 vs 40 rows after recovery](docs/comparison.png)
 
-100 distinct events, seed 42, three repetitions of each case per worker. Each cell shows the final row count in every repetition. The intended count is 100.
+## Run your first experiment
 
-|Scenario|Original|Keyed|What happened|
-|---|---:|---:|---|
-|Clean|100|100|No fault|
-|Exit before commit|100|100|Transaction abandoned, whole batch retried|
-|Exit immediately after commit|200|100|All 100 writes replayed|
-|Exit after 50 ACKs|150|100|Unacknowledged half replayed|
-|One duplicate submission|101|100|Same logical ID sent twice|
-
-**Scope.** These 30 trials used Python 3.12, SQLite 3.55.0 and modeled AMQP redelivery, with real process termination and SQL transactions. No missing projected records in these runs. A second 10-case run with n=3 checked the odd split. The runner's OK means the outcome matched the scenario, including expected duplicates in the original. Wall time includes process startup and recovery. Do not quote it as throughput or request latency.
-
-Separate PostgreSQL 16.2 standalone check — applied the migration twice to the original schema. Two passes of 100 keyed inserts plus two legacy NULL-key rows yielded 102 total and 100 distinct non-null IDs. [SQL check](lab/migration_check.sql). Eleven lab tests and four existing gateway tests passed. The gateway tests use mocks. The Docker/PostgreSQL 15/RabbitMQ integration has **not been run** in the authoring environment. Docker was unavailable and socket creation was denied. No production, Render, power-loss, durability, throughput or exactly-once delivery claim follows.
-
-## Quick start
-
-From the checkout root on Windows with Python 3.12, use a disposable environment. No running broker, web server or GPU is required for the default path. The worker imports its normal client dependencies even in model mode.
+From the checkout root in PowerShell, create a fresh virtual environment.
 
 ```powershell
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r lab/requirements.txt
-.\.venv\Scripts\python.exe -m unittest lab.test_lab
-.\.venv\Scripts\python.exe -m lab.run --size 100 --repeat 3 --output result.json
+.\.venv\Scripts\Activate.ps1
+python -m pip install .
+commitgap init
+commitgap doctor
+commitgap dashboard
 ```
 
-On Linux or macOS use the same module commands with your virtual environment's python executable. Run from the root. Size is bounded to 2–100, repeats to 1–5. Each child has a 25-second watchdog. Reports contain one example mismatch for debugging. All generated data are synthetic.
+On macOS or Linux use `python3 -m venv .venv` and `source .venv/bin/activate`, then the same install and CLI commands. If PowerShell blocks activation, use the executables in .venv\Scripts directly.
 
-### Integration target
+Open [127.0.0.1:8765](http://127.0.0.1:8765). Click **Run vulnerable consumer**, expand a duplicate ID, then start the idempotent consumer from Overview. Open Compare. With the default batch of 20, the first implementation commits twice after replay. The corrected one keeps 20 rows. Both process the same deliveries.
 
-Use Docker Desktop with Linux containers. Use only this isolated project. These commands build the image, run the comparison and remove its disposable volumes. No ports are published. The internal network, fixed service names, temporary schemas, private credentials and resource limits are deliberate. Avoid any shared production database or broker.
+[Overview](docs/overview.png) · [Detailed report](docs/report.png) · [Mobile history](docs/mobile.png)
+
+## Use the terminal
+
+```sh
+commitgap scenarios
+commitgap run --implementation vulnerable --scenario crash-after-commit
+commitgap run --implementation idempotent --scenario crash-after-commit
+commitgap run --implementation inbox --scenario duplicate --json
+commitgap history
+commitgap run --config examples/inventory.yaml
+```
+
+The vulnerable example intentionally exits 1 on a duplicate. Use the full IDs from history with `commitgap report ID` and `commitgap compare ID_A ID_B`. Append `--json` for machine output. The default configuration is used when commitgap.yaml is absent. Init never overwrites a file. CLI flags override YAML. History lives under .commitgap/runs in the working directory. Set COMMITGAP_HOME to share a local history directory. Treat reports as test data. They include sample IDs, mismatched values and configuration, without connection passwords.
+
+|Exit|Verdict|Meaning|
+|---:|---|---|
+|0|PASS|Observed SQL effects matched this run's manifest|
+|1|FAIL|Verified discrepancy or premature persistence|
+|2|INVALID CONFIGURATION|Input or local registration error|
+|3|INCONCLUSIVE|Missing required evidence or violated isolation precondition|
+|4|TIMEOUT|Run or recovery deadline exceeded|
+|5|INFRASTRUCTURE ERROR|Worker, storage or service error prevented reliable completion|
+|6|CANCELLED|Operator interrupted the run|
+
+For CI, install the checkout, run `commitgap run --scenario crash-after-commit --json` and preserve stdout even for nonzero exits. Gate on the command exit code. Report and compare are read commands. A comparison marks whether manifest hashes and control settings agree.
+
+## Choose the test environment
+
+|Mode|Database|Transport|Validation here|
+|---|---|---|---|
+|local (default)|Temporary SQLite file|Modeled outstanding deliveries|Tested|
+|postgres|Dedicated loopback PostgreSQL|Modeled outstanding deliveries|Tested on PostgreSQL 16.2|
+|rabbitmq|Dedicated loopback PostgreSQL|RabbitMQ with confirms, manual ACKs and redelivery checks|Integration provided, awaiting live verification|
+
+All three modes use real child processes. Only rabbitmq mode speaks AMQP. SQLite tests need no Docker or network services. No experiment restarts a database, operating system or remote service. The example stack targets PostgreSQL 15 and RabbitMQ 4. The exact Compose stack was not available for the recorded validation.
+
+### Local Docker services
+
+Use a disposable environment. The CLI and dashboard run on the host. Set both variables in the same shell used for Compose and the CLI. PowerShell example:
 
 ```powershell
-docker compose -f compose.lab.yaml up --build --abort-on-container-exit --exit-code-from verify
-docker compose -f compose.lab.yaml down -v
+python -m pip install ".[live,test]"
+$env:COMMITGAP_DB_PASSWORD = [guid]::NewGuid().ToString("N")
+$env:COMMITGAP_BROKER_PASSWORD = [guid]::NewGuid().ToString("N")
+docker compose up -d --wait
+commitgap doctor --config examples/live.yaml
+commitgap run --config examples/live.yaml --implementation vulnerable
+commitgap run --config examples/live.yaml --implementation idempotent
+$env:COMMITGAP_TEST_MODES = "postgres,rabbitmq"
+python -m pytest -q
+docker compose down -v
 ```
 
-For a saved integration report use the following alternative after building the image. Copy the report before cleanup. An unsuccessful run or missing report must be investigated before claiming a result.
+Use `commitgap dashboard --config examples/live.yaml` for this mode. Stop the dashboard before cleanup. Compose binds only 127.0.0.1 on ports 55432 and 55672. The database is temporary and the broker uses a dedicated test vhost. The cleanup command removes this Compose project's disposable volumes. Never point the tool at a shared DB or tunnel the dashboard. No public deployment, Docker socket, shell command endpoint or arbitrary process targeting is included.
 
-```powershell
-docker compose -f compose.lab.yaml build verify
-docker compose -f compose.lab.yaml run --name commitgap-report verify --size 100 --repeat 3 --output /tmp/live.json
-docker cp commitgap-report:/tmp/live.json live.json
-docker rm commitgap-report
-docker compose -f compose.lab.yaml down -v
-```
+## What can I test?
 
-Live mode uses publisher confirms, a private expiring queue per trial, basic_get with manual ACKs and a synchronous channel round trip before mid-ACK exit. The parent waits for the child and the recovery consumer requires the broker redelivery flag. It verifies an empty queue after consumer close. The benchmark tests one consumer's flush and ACK path. It bypasses the HTTP route, startup loop, production prefetch, timer and DLQ. It is sensitive to delivery order in the mid-ACK case. PostgreSQL uses temporary storage here. Broker or database restarts are out of scope. Pin image digests before publishing cross-machine timing comparisons.
+Wrap a synchronous, trusted Python handler that uses the supplied SQL transaction. Choose a table or verification view and identity column. The adapter supplies order-like events with stable IDs and integer values. See the [independent stock ledger](examples/inventory.py) and [configuration](examples/inventory.yaml). Register it in the UI with `commitgap dashboard --config examples/inventory.yaml`.
 
-## Why the fix works
+The runner owns delivery, transaction boundaries and ACKs. Existing applications need an adapter. An opaque deployed API, a handler that privately commits on another connection, non-SQL side effects and arbitrary untrusted code are outside the contract. A passing run cannot establish exactly-once behavior or permanent loss.
 
-The original [worker](lab/original.py) commits before acknowledging. ACKing first creates a loss window. Keeping the order and making database writes idempotent lets the worker tolerate replay under a clear identity contract.
+## Three-minute demo
 
-1. [Packet normalization](backend/packet.py) accepts a stable UUID event_id plus a numeric timestamp from a trusted producer. Retries must reuse the original ID, timestamp and payload. Server-generated keys protect broker redelivery. A fresh HTTP request without an ID gets a new key. The gateway returns the event ID on success and caps the publisher queue at 256 items.
-2. [Migration](telemetry/init.sql) adds a nullable UUID and unique index. Legacy messages without IDs still work and can duplicate. The [worker](backend/worker.py) uses ON CONFLICT (event_id) DO NOTHING. It closes a failed connection and lets the consumer loop close its channel before retry. An ACK exception no longer triggers rejection of already committed delivery tags.
-3. [Runner](lab/run.py) feeds deterministic data from [the existing generator](simulator/load_test.py) to both workers. It replaces the batch threshold with the number of deliveries per attempt so a short recovery batch flushes immediately. In model mode a SQLite adapter translates the bulk placeholder and replays the prescribed suffix. In live mode PostgreSQL executes the bulk SQL. Expected versus observed multisets use all five projected fields, plus UUID for the new schema. Unique fixture timestamps keep the baseline comparable.
-4. The expected excess for an after-commit crash after k successful ACKs is n−k under the baseline and zero for the keyed worker. The checker compares the identities of excess and missing rows and validates the intermediate count. A duplicate plus a missing record cannot cancel each other out.
+1. Show [the consumer](src/commitgap/orders.py). Ask how many rows remain if the worker exits after commit.
+2. Compare the two order runs. Inspect the checkpoint, intermediate row count, replay count and excess IDs.
+3. Switch to crash-mid-ack with five events. Predict eight vulnerable rows and five idempotent rows. Explain why the three replayed deliveries are legitimate.
+4. Show the inventory adapter and the difference between modeled and observed delivery.
 
-**Limitations.** First write wins. Two different payloads using one UUID can silently discard the second. Keys currently span the whole table and only protect retained rows. Require trusted globally unique keys. Before exposing to tenants, scope by authenticated producer and detect conflicting payloads. Permanent SQL errors can retry indefinitely. Add a retry budget and classify poison rows separately from outages before deployment. This does not make external side effects atomic.
-
-## Migration and placement demo
-
-- **First 7 days, 7–14 student hours.** Freeze the original worker and DDL, reproduce the duplicate, test the failure boundaries and explain commit ambiguity. These artifacts are included.
-- **By day 14, 14–28 hours.** Add stable IDs, regression assertions and live adapter. Code is included. The first outstanding validation is an isolated Compose run. Record Docker versions and compare the live JSON against the model. Check the deployment branch separately before considering a merge.
-- **By day 21, 21–42 hours.** Repeat with varied batch sizes and seeds, test conflicting payloads, quarantine and shutdown. For a local application migration, stop writers, back up data, apply telemetry/init.sql before the new worker, then restart the gateway. Existing volumes do not rerun initialization automatically. Index creation may block writes. Roll back code with the additive schema retained. Avoid merging until rollout tests pass.
-- **By day 30, 30–60 hours.** Measure clean-run index overhead and recovery time with a persistent consumer, separate from the process harness. Add a second application adapter only if another developer can supply a concrete fixture. Potential extensions include a webhook receiver, minimal failing-trace reduction and a CI job. Confirm licensing before advertising an open-source release.
-
-**Reuse accounting.** The worker, normalization function, SQL and payload factory retain 122/158, 106/107, 9/9 and 35/35 original lines respectively using line matching including blanks and comments. That is 272/309 in the selected source. Counting the new 252-line runner and current versions of those four pieces gives 272/578, about 47% of this core by lines. Excludes tests, archived baseline, UI, orchestration and unrelated gateway code. The review's 65% is estimated design reuse across producer, schema, worker, messaging and orchestration roles. No 60–80% whole-project code claim.
-
-**Three-minute interview.** Point to the old commit and ACK loop. Predict 200 and 150 rows before starting the test. Run the model once, inspect the post-commit example, explain why an index fixes only one side effect, then describe the live test still required.
-
-**Defensible résumé wording after studying and reproducing the work**
-
-- Extended a Python telemetry consumer with stable event IDs and idempotent SQL writes. Evaluated five failure and retry scenarios in 30 SQLite trials with modeled redelivery and real worker process exits.
-- Reproduced 100 excess rows after a post-commit crash on a 100-event batch and observed zero excess rows in the keyed variant across three repetitions.
-
-Describe AI assistance accurately. Only claim the parts you can explain and reproduce. Use the original application documentation for dashboard operation. The lab does not depend on its frontend.
+See [engineering notes](docs/review.md) for the repository audit, prior art and upgrade path.

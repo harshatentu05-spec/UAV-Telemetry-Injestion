@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>CommitGap · Reliability lab</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <aside>
+      <a href="#overview" class="brand"
+        ><svg
+          viewBox="0 0 32 32"
+          width="29"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="3.6"
+        >
+          <path
+            d="M14 4H9L3 10V22L9 28H14M18 4H23L29 10V22L23 28H18M10 16H22"
+          /></svg
+        >CommitGap</a
+      >
+      <nav id="nav" aria-label="Workspace"></nav>
+      <div class="foot">
+        <small>Environment</small><b id="mode"></b
+        ><span id="status">Checking…</span>
+      </div>
+    </aside>
+    <main>
+      <header>
+        <span>Workspace <i>/</i> <strong id="crumb"></strong></span
+        ><a class="primary" href="#new">＋ New experiment</a>
+      </header>
+      <div id="notice" role="alert"></div>
+      <section id="view"></section>
+    </main>
+    <script src="/app.js" defer></script>
+  </body>
+</html>
