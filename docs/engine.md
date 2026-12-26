@@ -15,7 +15,17 @@ flowchart TD
   V --> J[JSON verdict]
 ```
 
-## What is injected?
+## Application-owned execution in 0.3
+
+The CLI, pytest fixture and local API call one supervisor. It records the seed, payload fingerprint and a fresh run ID. Setup creates a private schema and a durable queue with a five-minute idle expiry. Confirmed publication completes before the registered script starts. In external and instrumented modes the worker owns its DDL, sessions, consume loop, transactions, retry decisions, acknowledgement order and shutdown. Only a finite drain-and-exit worker is supported. It can process multiple batches. The supervisor can restart it once.
+
+- **External** uses the application directly. A separate observer arms before worker launch and watches for the first decline in ready messages. The supervisor then terminates only its registered child. Scheduling can allow further work before exit. Successful termination does not establish an exact instruction or prove broker redelivery. If the process finishes before the observer can confirm interruption the run is inconclusive.
+- **Instrumented** records explicit application calls. The first matching hook exits with code 73. The replacement starts without injection. Receipt and ACK counters are optional, application-reported observations. The billing example counts the real AMQP redelivered flags and uses synchronous passive declarations as ACK fences. The supervisor verifies the exit marker and code, queries the intermediate SQL state, then checks queue drain and final effects separately.
+- **Verification** compares all effect IDs and, when enabled, values against the original manifest. The queue's ready count alone never yields PASS. A successful result is scoped to these checks. A worker that performs no observation callbacks leaves those metrics unknown. A pre-commit failure after a hidden prior commit can surface as premature persistence. Place the first hook in the first transaction. When the worker has not completed DDL, the intermediate count is unknown.
+
+See [the environment contract](external.md), [pytest](pytest.md) and [local safety](../SECURITY.md). The remainder of the checkpoint table describes the original handler-level adapter.
+
+## Adapter injections
 
 One batch, one initial consumer and at most one recovery consumer per run. The supervisor invokes fixed Python stages without a shell. A checkpoint is recorded before the child calls os._exit(73), which skips normal cleanup. The supervisor requires both the marker and exit code. Real process termination will close open DB sockets. Rollback is inferred from transaction rules and intermediate SQL observations. A low-level WAL rollback record is not observed.
 
@@ -33,7 +43,7 @@ One batch, one initial consumer and at most one recovery consumer per run. The s
 
 Recovery is part of interruption scenarios. Temporary unavailability is scoped to the consumer or an isolated SQLite file. No server is deliberately stopped. No randomly timed crash. The short polling waits observe process state or await deliveries. They do not select the failure boundary.
 
-## Transport and measurements
+## Adapter transport and measurements
 
 Local and postgres modes supply a deterministic in-memory sequence persisted in a temporary manifest. The modeled delivery layer replays the suffix indicated by the ACK prefix. It cannot test broker behavior. RabbitMQ mode uses a unique expiring queue, confirmed mandatory publishes, manual basic_get, channel-local delivery tags, and a passive queue RPC after the tested ACK prefix. On replacement it requires the expected body, order and broker redelivery flag. A reorder or unexpected flag is inconclusive. Missing deliveries can time out. The final queue must be empty. This deliberately narrow test assumes a single consumer, ordered deliveries, no concurrent publisher and no broker restart.
 

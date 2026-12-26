@@ -1,4 +1,6 @@
-# Test your own consumer
+# Handler-level adapter
+
+For a worker that owns the commit and ACK, see [external execution](external.md).
 
 Choose the smallest piece of business logic that accepts a transaction or database session. Run it against synthetic inputs in a disposable namespace. CommitGap provides lifecycle ownership in exchange for precise checkpoints. This exercises the integrated handler. It does not exercise your application's original connection pool, broker loop or retry policy.
 
@@ -36,7 +38,7 @@ timeout: 30
 recovery_timeout: 10
 ```
 
-Run `commitgap run --config ledger.yaml`. To exercise the same code in the dashboard use `commitgap dashboard --config ledger.yaml`. The dashboard permits only the startup registration and packaged orders. Replacing the file changes future runs. The displayed comparison tests matching inputs, not byte-identical code. Reports include the adapter source hash for external integrations.
+Run `commitgap run --config ledger.yaml`. To exercise the same code in the dashboard use `commitgap dashboard --config ledger.yaml`. The dashboard permits only startup registrations and packaged orders. Restart the dashboard after changing the script. The displayed comparison tests matching inputs, not byte-identical code. Reports include the adapter source hash for external integrations.
 
 - **generate** receives a zero-based index and a seeded random.Random. Return an integer between −2147483647 and 2147483647. Use a scaled integer for money. Use only the supplied RNG. Stable event IDs derive from project, seed and index. Reuse a project and seed only for logically corresponding events.
 - **setup** creates tables, constraints and optional verification views. The target projection must start empty. Use unqualified identifiers within the private namespace. Never use explicit shared schemas.

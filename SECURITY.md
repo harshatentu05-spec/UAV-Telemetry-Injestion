@@ -1,0 +1,10 @@
+# Local execution and safety
+
+Only run CommitGap in a dedicated, authorized development environment using synthetic data. Every registered worker, imported module, YAML file, pytest test and stored report must be trusted. The test process runs with your OS user's privileges. There is no code sandbox. Review all code before registration, including imports. Do not run as administrator or mount production secrets.
+
+- Bind only to loopback. Do not expose the dashboard, Docker control socket or ports through a public tunnel. There is no multi-user authentication. The dashboard validates hosts, write origins and a custom header. These checks do not protect against local software.
+- Never reuse production credentials, database servers, schema names or message queues. The stack is disposable. The test PostgreSQL role can create and remove schemas. The supplied database image initializes a privileged test user. Keep this database private and empty of unrelated data.
+- CommitGap launches a fixed Python command, with no shell, and interrupts only children it created. It has no attach-by-PID interface. The external environment includes test connection settings and a small runtime allowlist. A script may ignore them, read local files or call other systems. Use a dedicated account with no access to unrelated services. Do not fork background jobs. The watchdog does not manage descendants spawned by arbitrary scripts.
+- Inputs are bounded to 2–1000 unique IDs. The duplicate scenario adds one submission. Run and recovery deadlines are 1–120 seconds each, with an additional cleanup allowance. A random UUID scopes the queue and schema. Queues expire after five unused minutes and normally get deleted immediately. Schema cleanup is best effort if processes or services fail.
+- Credentials belong in the caller's environment. Keep real payment data out of experiments. Reports contain configuration, synthetic event identifiers and incorrect values. Treat the report directory as private. Review reports before sharing.
+- Use the repository's private vulnerability reporting channel if available. Do not post credentials or private logs in issues.

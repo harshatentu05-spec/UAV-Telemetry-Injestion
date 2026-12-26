@@ -1,96 +1,89 @@
 # CommitGap
 
-Crash a Python message consumer at the SQL commit boundary. Replay outstanding deliveries. Check exactly which database effects survived.
+Test what your Python consumer actually writes when it dies between PostgreSQL commit and RabbitMQ acknowledgement. CommitGap starts a disposable copy of your worker on your machine, replays a seeded workload, inspects SQL effects and saves the evidence.
 
-**Local developer preview · Python 3.11+ · MIT**
-[Adapter guide](docs/adapters.md) · [Checkpoints and verification](docs/engine.md) · [Measurements](benchmarks/README.md) · [Contributing](CONTRIBUTING.md)
+**0.3 developer preview · MIT · Python 3.11+**
 
-![Two measured order runs showing 20 vs 40 rows after recovery](docs/comparison.png)
+[Bring your worker](docs/external.md) · [pytest](docs/pytest.md) · [CLI](docs/cli.md) · [Live results](benchmarks/README.md) · [Architecture](docs/engine.md) · [Limitations](SECURITY.md)
 
-## Run your first experiment
+![Two real RabbitMQ runs with 100 submitted charges and 10 redeliveries each](docs/billing-compare.png)
 
-From the checkout root in PowerShell, create a fresh virtual environment.
+## What the experiment found
+
+A [standalone billing importer](examples/billing/worker.py) processes ten charges per transaction. We stopped it after the first commit and before its first ACK. RabbitMQ redelivered ten messages. The append policy left 110 rows for 100 charges. A unique constraint and a transactional inbox each left 100. The importer owned its own Pika connection, SQL, retry logic, commit and ACK loop throughout. It was built for this evaluation and has a callback seam. This is not third-party adoption evidence.
+
+## Install from this branch
+
+Use a fresh virtual environment in the checkout. There is no PyPI release.
+
+**Windows PowerShell**
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install .
-commitgap init
-commitgap doctor
-commitgap dashboard
-```
-
-On macOS or Linux use `python3 -m venv .venv` and `source .venv/bin/activate`, then the same install and CLI commands. If PowerShell blocks activation, use the executables in .venv\Scripts directly.
-
-Open [127.0.0.1:8765](http://127.0.0.1:8765). Click **Run vulnerable consumer**, expand a duplicate ID, then start the idempotent consumer from Overview. Open Compare. With the default batch of 20, the first implementation commits twice after replay. The corrected one keeps 20 rows. Both process the same deliveries.
-
-[Overview](docs/overview.png) · [Detailed report](docs/report.png) · [Mobile history](docs/mobile.png)
-
-## Use the terminal
-
-```sh
-commitgap scenarios
-commitgap run --implementation vulnerable --scenario crash-after-commit
-commitgap run --implementation idempotent --scenario crash-after-commit
-commitgap run --implementation inbox --scenario duplicate --json
-commitgap history
-commitgap run --config examples/inventory.yaml
-```
-
-The vulnerable example intentionally exits 1 on a duplicate. Use the full IDs from history with `commitgap report ID` and `commitgap compare ID_A ID_B`. Append `--json` for machine output. The default configuration is used when commitgap.yaml is absent. Init never overwrites a file. CLI flags override YAML. History lives under .commitgap/runs in the working directory. Set COMMITGAP_HOME to share a local history directory. Treat reports as test data. They include sample IDs, mismatched values and configuration, without connection passwords.
-
-|Exit|Verdict|Meaning|
-|---:|---|---|
-|0|PASS|Observed SQL effects matched this run's manifest|
-|1|FAIL|Verified discrepancy or premature persistence|
-|2|INVALID CONFIGURATION|Input or local registration error|
-|3|INCONCLUSIVE|Missing required evidence or violated isolation precondition|
-|4|TIMEOUT|Run or recovery deadline exceeded|
-|5|INFRASTRUCTURE ERROR|Worker, storage or service error prevented reliable completion|
-|6|CANCELLED|Operator interrupted the run|
-
-For CI, install the checkout, run `commitgap run --scenario crash-after-commit --json` and preserve stdout even for nonzero exits. Gate on the command exit code. Report and compare are read commands. A comparison marks whether manifest hashes and control settings agree.
-
-## Choose the test environment
-
-|Mode|Database|Transport|Validation here|
-|---|---|---|---|
-|local (default)|Temporary SQLite file|Modeled outstanding deliveries|Tested|
-|postgres|Dedicated loopback PostgreSQL|Modeled outstanding deliveries|Tested on PostgreSQL 16.2|
-|rabbitmq|Dedicated loopback PostgreSQL|RabbitMQ with confirms, manual ACKs and redelivery checks|Integration provided, awaiting live verification|
-
-All three modes use real child processes. Only rabbitmq mode speaks AMQP. SQLite tests need no Docker or network services. No experiment restarts a database, operating system or remote service. The example stack targets PostgreSQL 15 and RabbitMQ 4. The exact Compose stack was not available for the recorded validation.
-
-### Local Docker services
-
-Use a disposable environment. The CLI and dashboard run on the host. Set both variables in the same shell used for Compose and the CLI. PowerShell example:
-
-```powershell
 python -m pip install ".[live,test]"
 $env:COMMITGAP_DB_PASSWORD = [guid]::NewGuid().ToString("N")
 $env:COMMITGAP_BROKER_PASSWORD = [guid]::NewGuid().ToString("N")
-docker compose up -d --wait
-commitgap doctor --config examples/live.yaml
-commitgap run --config examples/live.yaml --implementation vulnerable
-commitgap run --config examples/live.yaml --implementation idempotent
-$env:COMMITGAP_TEST_MODES = "postgres,rabbitmq"
-python -m pytest -q
-docker compose down -v
 ```
 
-Use `commitgap dashboard --config examples/live.yaml` for this mode. Stop the dashboard before cleanup. Compose binds only 127.0.0.1 on ports 55432 and 55672. The database is temporary and the broker uses a dedicated test vhost. The cleanup command removes this Compose project's disposable volumes. Never point the tool at a shared DB or tunnel the dashboard. No public deployment, Docker socket, shell command endpoint or arbitrary process targeting is included.
+If activation is blocked, use the executables in .venv\Scripts directly. Use Docker Desktop in Linux container mode for the disposable services.
 
-## What can I test?
+**Linux or macOS**
 
-Wrap a synchronous, trusted Python handler that uses the supplied SQL transaction. Choose a table or verification view and identity column. The adapter supplies order-like events with stable IDs and integer values. See the [independent stock ledger](examples/inventory.py) and [configuration](examples/inventory.yaml). Register it in the UI with `commitgap dashboard --config examples/inventory.yaml`.
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install ".[live,test]"
+export COMMITGAP_DB_PASSWORD="$(python -c 'import secrets;print(secrets.token_hex(24))')"
+export COMMITGAP_BROKER_PASSWORD="$(python -c 'import secrets;print(secrets.token_hex(24))')"
+```
 
-The runner owns delivery, transaction boundaries and ACKs. Existing applications need an adapter. An opaque deployed API, a handler that privately commits on another connection, non-SQL side effects and arbitrary untrusted code are outside the contract. A passing run cannot establish exactly-once behavior or permanent loss.
+### Run the application test
 
-## Three-minute demo
+Keep the same shell and use Docker Compose v2. The CLI runs on the host. Use only dedicated test services. Ports 55432 and 55672 bind to loopback.
 
-1. Show [the consumer](src/commitgap/orders.py). Ask how many rows remain if the worker exits after commit.
-2. Compare the two order runs. Inspect the checkpoint, intermediate row count, replay count and excess IDs.
-3. Switch to crash-mid-ack with five events. Predict eight vulnerable rows and five idempotent rows. Explain why the three replayed deliveries are legitimate.
-4. Show the inventory adapter and the difference between modeled and observed delivery.
+```sh
+docker compose up -d --wait
+commitgap doctor --config examples/billing/commitgap.yaml
+commitgap run --config examples/billing/commitgap.yaml --implementation append
+commitgap run --config examples/billing/commitgap.yaml --implementation unique
+commitgap run --config examples/billing/commitgap.yaml --implementation inbox
+python -m pytest --commitgap -q examples/billing/test_recovery.py
+```
 
-See [engineering notes](docs/review.md) for the repository audit, prior art and upgrade path.
+The append command deliberately returns **FAIL (exit 1)**. Run each command separately. The pytest test asserts that both the defect and the two fixes are recognized. For a worker with no checkpoint calls, try:
+
+```sh
+commitgap run --config examples/billing/external.yaml --events 1000 --scenario interrupt-worker
+```
+
+This stops a child after the queue ready count drops. The exact SQL boundary and ACK and redelivery counts are unknown. A race where the worker finishes first returns INCONCLUSIVE.
+
+### Inspect evidence
+
+```sh
+commitgap dashboard --config examples/billing/commitgap.yaml --register examples/billing/external.yaml --allow-policy append --allow-policy inbox
+```
+
+Open [localhost](http://127.0.0.1:8765). Choose **New experiment** and select the registered worker. The browser cannot upload code or choose a process to kill. Select a report, open an affected ID, export JSON or compare runs using the same manifest. See the [live report screenshot](docs/billing-report.png). Stop the dashboard with Ctrl+C before removing this disposable stack using `docker compose down -v`. Keep it separate from unrelated databases and queues.
+
+### Try it without services
+
+```sh
+python -m pip install .
+commitgap init
+commitgap doctor
+commitgap run
+commitgap dashboard
+```
+
+This path runs real worker processes and SQLite transactions with **modeled delivery**. It does not test your own broker. A separate [handler adapter](docs/adapters.md) works with local, postgres and rabbitmq modes. Only rabbitmq mode uses AMQP.
+
+## Three-minute walkthrough
+
+1. **0–40 seconds.** Open the billing worker's transaction and ACK loop. Show how a ten-row commit leaves ten unacknowledged deliveries.
+2. **40–100 seconds.** Run the append policy with the post-commit checkpoint. Inspect 10 rows at interruption and 110 at verification. Locate a repeated ID.
+3. **100–150 seconds.** Rerun with the unique policy. Compare 100 rows despite the same ten redeliveries. Repeat with the inbox if desired.
+4. **150–180 seconds.** Show [the pytest fixture](examples/billing/test_recovery.py) and explain why a SQL-only pass cannot certify an email or external payment.
+
+See [research and audit](docs/review.md), [security](SECURITY.md), [contributing](CONTRIBUTING.md) and [changes](CHANGELOG.md). No hosted execution or source upload is required.
