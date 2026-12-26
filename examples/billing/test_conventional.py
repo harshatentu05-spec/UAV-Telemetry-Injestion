@@ -73,7 +73,7 @@ def exercise(policy, n, point, tmp_path):
     ):
         conn.autocommit = True
         ch = client.channel()
-        ch.queue_declare(ns, arguments={"x-expires": 300000})
+        ch.queue_declare(ns, durable=True, arguments={"x-expires": 300000})
         try:
             cur.execute(f"CREATE SCHEMA {ns}")
             ch.confirm_delivery()

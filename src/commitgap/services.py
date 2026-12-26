@@ -68,7 +68,7 @@ def queue(cfg, name, create=False, delete=False):
     try:
         ch = client.channel()
         if create:
-            ch.queue_declare(name, arguments={"x-expires": 300000})
+            ch.queue_declare(name, durable=True, arguments={"x-expires": 300000})
             ch.confirm_delivery()
         if delete:
             ch.queue_delete(name)

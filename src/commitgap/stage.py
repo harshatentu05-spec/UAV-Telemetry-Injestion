@@ -180,10 +180,15 @@ def stage(folder, action, offset):
         consume(folder, cfg, name, schema, messages[offset:], action == "recover")
         return
     with database(cfg, folder, schema) as (_, cur):
-        if action == "inspect" and cfg.scenario == "interrupt-worker":
-            journal(folder, "external interruption observed")
-            return
         if action == "inspect":
+            if cfg.integration != "adapter":
+                # The app may have died before its own DDL became visible.
+                cur.execute("SELECT to_regclass(%s)", (cfg.table,))
+                if cur.fetchone()[0] is None:
+                    journal(
+                        folder, "projection unavailable at interruption", effects=None
+                    )
+                    return
             cur.execute(f'SELECT COUNT(*) FROM "{cfg.table}"')
             journal(folder, "effects after interruption", effects=cur.fetchone()[0])
             return

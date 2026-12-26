@@ -77,3 +77,54 @@ def test_wire_mapping(tmp_path):
         "requestId": "one",
         "amount": 17,
     }
+
+
+def test_registered_profile_api(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from commitgap.api import create_app
+
+    worker = tmp_path / "worker.py"
+    worker.write_text("pass")
+    config = read(HERE / "external.yaml", {})
+    app = create_app(config, tmp_path)
+    with TestClient(
+        app, base_url="http://localhost", headers={"x-commitgap": "local"}
+    ) as client:
+        options = client.get("/api/settings").json()["options"]["worker.py"]
+        assert "interrupt-worker" in options["scenarios"]
+        assert "crash-after-commit" not in options["scenarios"]
+        selection = config.model_dump(
+            include={
+                "adapter",
+                "implementation",
+                "scenario",
+                "events",
+                "seed",
+                "expected_effects",
+                "timeout",
+                "recovery_timeout",
+            }
+        )
+        assert (
+            client.post(
+                "/api/runs", json=selection | {"implementation": "other"}
+            ).status_code
+            == 422
+        )
+        worker.write_text("raise Exception()")
+        assert client.post("/api/runs", json=selection).status_code == 409
+
+
+@pytest.mark.skipif(
+    "rabbitmq" not in os.getenv("COMMITGAP_TEST_MODES", ""), reason="live only"
+)
+def test_observed_interruption():
+    cfg = read(HERE / "external.yaml", {"scenario": "interrupt-worker", "events": 1000})
+    r = run(cfg, directory=HERE)
+    assert r["status"] == "PASS", r["message"]
+    assert r["redelivered"] is None and r["acknowledged"] is None
+    assert r["effects_at_exit"] == next(
+        e["effects"] for e in r["timeline"] if e["step"] == "effects after interruption"
+    )
+    assert any(e.get("ready", 1000) < 1000 for e in r["timeline"])

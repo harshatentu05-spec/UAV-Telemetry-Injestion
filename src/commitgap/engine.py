@@ -268,6 +268,11 @@ def run(cfg, *, directory=Path("."), cancel=None, progress=None, run_id=None):
                 deadline = min(deadline, recovery + cfg.recovery_timeout)
                 launch("inspect")
                 r["effects_at_exit"] = r["effects"]
+                if r["effects_at_exit"] is None and not interrupt:
+                    raise Stop(
+                        "INCONCLUSIVE",
+                        "Cannot inspect the application projection after interruption.",
+                    )
                 required = cfg.events // 2 if cfg.scenario == "crash-mid-ack" else 0
                 if not application and r["acknowledged"] != required:
                     raise Stop(
